@@ -1,3 +1,10 @@
-clutch.sqlite3
+# local database (contains real order and customer data) - recreated from seed.py on first run
+code_web/clutch.sqlite3
 __pycache__/
 .DS_Store
+# personal machine clean-up notes, not part of the project
+bao_cao_du_lieu_cu.md
+danh_sach_library_cu.csv
+kiem_tra_du_lieu_cu.csv
+# someone else's report
+VietDungGear_Report_B23DCCN210.pdf
