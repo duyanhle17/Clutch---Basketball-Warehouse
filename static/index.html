@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CLUTCH — Basketball Shoes &amp; Accessories</title>
+<meta name="description" content="Clutch: basketball shoes and accessories. Search by keyword, voice or image.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo:wght@400;500;600;700;800&family=Instrument+Serif:ital@1&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#view">Skip to content</a>
+<header id="site-header">
+  <a href="#/" class="logo" aria-label="Clutch, home">CLUTCH<sup>®</sup></a>
+  <nav class="main-nav" aria-label="Categories">
+    <a href="#/shop?kind=SHOE">BASKETBALL SHOES</a>
+    <a href="#/shop?kind=ACCESSORY">ACCESSORIES</a>
+    <a href="#/shop">ALL PRODUCTS</a>
+    <a href="#/track">TRACK ORDER</a>
+  </nav>
+  <div class="header-actions">
+    <button class="icon-btn" data-go="#/shop" aria-label="Search">SEARCH</button>
+    <a href="#/account" id="account-link">ACCOUNT</a>
+    <button id="cart-btn">CART (<span id="cart-count">0</span>)</button>
+    <button class="burger" id="burger" aria-label="Open menu">☰</button>
+  </div>
+</header>
+<main id="view" tabindex="-1"></main>
+<footer>
+  <div class="footer-top">
+    <div><div class="footer-logo">CLUTCH<sup>®</sup></div><p>Built for the game.<br>Made for your moment.</p></div>
+    <div><b>PRODUCTS</b><a href="#/shop?kind=SHOE">Basketball shoes</a><a href="#/shop?kind=ACCESSORY">Accessories</a><a href="#/shop">Search by voice / image</a></div>
+    <div><b>SERVICE</b><a href="#/track">Track your order</a><a href="#/account">Account</a><a href="#/staff">Staff</a></div>
+    <div><b>ABOUT</b><p>Coursework prototype<br>Information Systems Analysis &amp; Design</p></div>
+  </div>
+  <div class="footer-bottom"><span>© 2026 CLUTCH BASKETBALL</span><span>CONTACT · GUIDE · POLICY</span><span>ENG</span></div>
+</footer>
+<aside id="drawer" class="drawer" aria-hidden="true" aria-label="Cart">
+  <div class="drawer-head"><span>CART</span><button id="drawer-close" aria-label="Close cart">✕</button></div>
+  <div id="drawer-body" class="drawer-body"></div>
+</aside>
+<div id="scrim" class="scrim" hidden></div>
+<div id="qv" class="qv" hidden><div id="qv-panel" class="qv-panel" role="dialog" aria-modal="true" aria-labelledby="qv-title"></div></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>

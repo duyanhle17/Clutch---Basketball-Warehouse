@@ -1,0 +1,272 @@
+"""Controller layer: HTTP routes. Each endpoint authenticates the caller and calls one Service operation.
+
+REST/JSON API (all under /api):
+  GET  /products?kind=SHOE|ACCESSORY       GET /products/<id>
+  POST /search {query, mode, filters}      POST /search/image {vector, model_version, filters}
+  GET  /cart   POST /cart/items {sku_id, quantity}   PUT /cart/items {sku_id, quantity}
+  POST /orders {request_id, delivery, accepted_total}  GET /orders/track?code=&phone=   GET /orders/mine
+  POST /auth/register  POST /auth/login  POST /auth/staff-login  POST /auth/logout  GET /auth/me
+  Staff: GET /staff/products  GET /staff/history  PATCH /staff/products/<id>/description
+         PATCH /staff/skus/<id>/price  PATCH /staff/skus/<id>/quantity
+         GET /staff/index/images  POST /staff/index
+"""
+import json
+import mimetypes
+import re
+import secrets
+import time
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from .model import DomainError
+from .service import (AuthService, CartService, CatalogInventoryService, CatalogService, IndexService,
+                      OrderService, SearchService)
+
+STATIC = Path(__file__).resolve().parent.parent / 'static'
+SESSION_IDLE = 30 * 60
+MAX_BODY = 64_000
+
+
+class App:
+    """Builds the services once and keeps the login sessions (in memory, prototype only)."""
+
+    def __init__(self, db):
+        self.auth, self.catalog, self.search = AuthService(db), CatalogService(db), SearchService(db)
+        self.cart, self.orders = CartService(db), OrderService(db)
+        self.staff, self.index = CatalogInventoryService(db), IndexService(db)
+        self.sessions = {}
+
+    def new_session(self, user):
+        token = secrets.token_urlsafe(32)
+        self.sessions[token] = {'user': user, 'seen': time.time()}
+        return token
+
+    def user_for(self, token):
+        s = self.sessions.get(token or '')
+        if not s or time.time() - s['seen'] > SESSION_IDLE:
+            self.sessions.pop(token or '', None)
+            return None
+        s['seen'] = time.time()
+        return s['user']
+
+
+def make_handler(app):
+    routes = []
+
+    def route(method, pattern):
+        def deco(fn):
+            routes.append((method, re.compile('^' + pattern + '$'), fn))
+            return fn
+        return deco
+
+    def need_staff(h):
+        u = h.user
+        if not u or u['role'] != 'staff':
+            raise DomainError('FORBIDDEN', 'Staff login required.', 403)
+        return u
+
+    # ---------------- catalogue and search
+    @route('GET', '/api/products')
+    def products(h, q, body):
+        return app.catalog.list(q.get('kind'))
+
+    @route('GET', r'/api/products/(\d+)')
+    def product(h, q, body, pid):
+        return app.catalog.detail(int(pid))
+
+    @route('POST', '/api/search')
+    def search(h, q, body):
+        mode = body.get('mode', 'keyword')
+        if mode not in ('keyword', 'voice'):
+            raise DomainError('INVALID_INPUT', 'Invalid search mode.')
+        return app.search.search_text(str(body.get('query', '')), body.get('filters'), mode)
+
+    @route('POST', '/api/search/image')
+    def search_image(h, q, body):
+        return app.search.search_image(body.get('vector'), body.get('model_version'), body.get('filters'))
+
+    # ---------------- cart and order
+    @route('GET', '/api/cart')
+    def cart(h, q, body):
+        return app.cart.view(h.cart_ref, h.customer_id)
+
+    @route('POST', '/api/cart/items')
+    def cart_add(h, q, body):
+        return app.cart.set_item(h.cart_ref, h.customer_id, body.get('sku_id'), body.get('quantity'), add=True)
+
+    @route('PUT', '/api/cart/items')
+    def cart_set(h, q, body):
+        return app.cart.set_item(h.cart_ref, h.customer_id, body.get('sku_id'), body.get('quantity'), add=False)
+
+    @route('POST', '/api/orders')
+    def place_order(h, q, body):
+        return app.orders.place_order(h.cart_ref, h.customer_id, body.get('request_id'), body.get('delivery'),
+                                      body.get('accepted_total'))
+
+    @route('GET', '/api/orders/track')
+    def track(h, q, body):
+        return app.orders.track(q.get('code', ''), q.get('phone', ''))
+
+    @route('GET', '/api/orders/mine')
+    def my_orders(h, q, body):
+        if not h.customer_id:
+            raise DomainError('AUTH_REQUIRED', 'Please log in.', 401)
+        return app.orders.my_orders(h.customer_id)
+
+    # ---------------- accounts
+    @route('GET', '/api/auth/me')
+    def me(h, q, body):
+        return {'user': h.user}
+
+    @route('POST', '/api/auth/register')
+    def register(h, q, body):
+        user = app.auth.register(str(body.get('login', '')), str(body.get('password', '')), str(body.get('name', '')),
+                                 str(body.get('phone', '')), body.get('email'))
+        h.set_cookie('session', app.new_session(user))
+        return {'user': user}
+
+    @route('POST', '/api/auth/login')
+    def login(h, q, body):
+        user = app.auth.login(str(body.get('login', '')), str(body.get('password', '')), 'customer')
+        h.set_cookie('session', app.new_session(user))
+        return {'user': user}
+
+    @route('POST', '/api/auth/staff-login')
+    def staff_login(h, q, body):
+        user = app.auth.login(str(body.get('login', '')), str(body.get('password', '')), 'staff')
+        h.set_cookie('session', app.new_session(user))
+        return {'user': user}
+
+    @route('POST', '/api/auth/logout')
+    def logout(h, q, body):
+        app.sessions.pop(h.cookie('session') or '', None)
+        h.set_cookie('session', '', expire=True)
+        return {'ok': True}
+
+    # ---------------- staff
+    @route('GET', '/api/staff/products')
+    def staff_products(h, q, body):
+        need_staff(h)
+        return app.staff.list()
+
+    @route('GET', '/api/staff/history')
+    def staff_history(h, q, body):
+        need_staff(h)
+        return app.staff.history()
+
+    @route('PATCH', r'/api/staff/products/(\d+)/description')
+    def change_description(h, q, body, pid):
+        u = need_staff(h)
+        return app.staff.change_description(u['id'], pid, body.get('description'), body.get('updated_at'))
+
+    @route('PATCH', r'/api/staff/skus/(\d+)/price')
+    def change_price(h, q, body, sid):
+        u = need_staff(h)
+        return app.staff.change_price(u['id'], sid, body.get('price'), body.get('version'))
+
+    @route('PATCH', r'/api/staff/skus/(\d+)/quantity')
+    def change_quantity(h, q, body, sid):
+        u = need_staff(h)
+        return app.staff.adjust_quantity(u['id'], sid, body.get('delta'), body.get('reason'), body.get('version'))
+
+    @route('GET', '/api/staff/index/images')
+    def index_images(h, q, body):
+        need_staff(h)
+        return app.index.images()
+
+    @route('POST', '/api/staff/index')
+    def index_rebuild(h, q, body):
+        need_staff(h)
+        return app.index.rebuild(body.get('vectors'), body.get('model_version'))
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = 'Clutch/2.0'
+
+        def log_message(self, fmt, *args):  # keep the console quiet; no request bodies are logged
+            pass
+
+        def cookie(self, name):
+            c = SimpleCookie()
+            c.load(self.headers.get('Cookie', ''))
+            return c[name].value if name in c else None
+
+        def set_cookie(self, name, value, expire=False):
+            attrs = '; HttpOnly; SameSite=Lax; Path=/' + ('; Max-Age=0' if expire else '')
+            self._cookies.append(f'{name}={value}{attrs}')
+
+        def _prepare(self):
+            self._cookies = []
+            self.user = app.user_for(self.cookie('session'))
+            self.customer_id = self.user['id'] if self.user and self.user['role'] == 'customer' else None
+            self.cart_ref = self.cookie('cart')
+            if not self.cart_ref or not re.fullmatch(r'[\w-]{16,64}', self.cart_ref):
+                self.cart_ref = secrets.token_urlsafe(24)
+                self.set_cookie('cart', self.cart_ref)
+
+        def _send(self, status, payload):
+            data = json.dumps(payload, ensure_ascii=False).encode()
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            for ck in self._cookies:
+                self.send_header('Set-Cookie', ck)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _static(self, path):
+            rel = 'index.html' if path in ('/', '') else path.lstrip('/')
+            f = (STATIC / rel).resolve()
+            if STATIC not in f.parents or not f.is_file():
+                f = STATIC / 'index.html'      # single-page app fallback
+            data = f.read_bytes()
+            self.send_response(200)
+            ctype = mimetypes.guess_type(str(f))[0] or 'application/octet-stream'
+            self.send_header('Content-Type', ctype + ('; charset=utf-8' if ctype.startswith('text') or ctype.endswith('javascript') else ''))
+            self.send_header('Cache-Control', 'no-cache')
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _dispatch(self, method):
+            url = urlparse(self.path)
+            if not url.path.startswith('/api/'):
+                if method != 'GET':
+                    return self.send_error(405)
+                return self._static(url.path)
+            self._prepare()
+            try:
+                body = {}
+                if method in ('POST', 'PUT', 'PATCH'):
+                    n = int(self.headers.get('Content-Length') or 0)
+                    if n > MAX_BODY:
+                        raise DomainError('INVALID_INPUT', 'Request body is too large.', 413)
+                    body = json.loads(self.rfile.read(n) or b'{}')
+                    if not isinstance(body, dict):
+                        raise DomainError('INVALID_INPUT', 'Invalid data.')
+                query = {k: v[0] for k, v in parse_qs(url.query).items()}
+                for m, pattern, fn in routes:
+                    match = pattern.match(url.path)
+                    if m == method and match:
+                        return self._send(200, fn(self, query, body, *match.groups()))
+                raise DomainError('NOT_FOUND', 'Path not found.', 404)
+            except DomainError as e:
+                self._send(e.status, e.to_dict())
+            except json.JSONDecodeError:
+                self._send(400, {'error': 'Invalid JSON.', 'code': 'INVALID_INPUT'})
+            except Exception:  # never leak internals (NFR / Table 5.7)
+                self._send(500, {'error': 'Temporary system error. Please try again.', 'code': 'TEMPORARY_ERROR'})
+
+        def do_GET(self):
+            self._dispatch('GET')
+
+        def do_POST(self):
+            self._dispatch('POST')
+
+        def do_PUT(self):
+            self._dispatch('PUT')
+
+        def do_PATCH(self):
+            self._dispatch('PATCH')
+
+    return Handler

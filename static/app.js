@@ -1,0 +1,541 @@
+/* Clutch storefront + staff portal (Presentation layer). Talks to the backend only through api(). */
+'use strict';
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const view = $('#view');
+const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const vnd = n => new Intl.NumberFormat('en-US').format(n) + ' VND';
+const IMAGE_MODEL = 'color-hist-4x4x4-v1';
+const KIND = {SHOE: 'BASKETBALL SHOES', ACCESSORY: 'ACCESSORIES'};
+const COLOR_HEX = {'White': '#f4f2ee', 'Black': '#151515', 'Red': '#b3261e', 'Navy': '#1f2b44', 'Brown': '#8a5a2b', 'Pastel': '#f2c6d6',
+  'Volt': '#c6f03c', 'Olive': '#5f6b3a', 'White / Orange': '#f08a4b', 'Black / White': '#333'};
+const state = {user: null, cart: {lines: [], total: 0, count: 0}, products: null};
+
+async function api(path, {method = 'GET', body} = {}) {
+  const r = await fetch('/api' + path, {method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin'});
+  let data = {};
+  try { data = await r.json(); } catch (_) { /* empty */ }
+  if (!r.ok) { const e = new Error(data.error || 'Something went wrong.'); e.code = data.code; e.field = data.field; e.status = r.status; throw e; }
+  return data;
+}
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t.timer); t.timer = setTimeout(() => t.classList.remove('show'), 3800); }
+const imgClass = url => url.endsWith('.svg') ? '' : 'photo';
+const priceText = p => p.price_from === p.price_to ? vnd(p.price_from) : `${vnd(p.price_from)} – ${vnd(p.price_to)}`;
+
+/* ---------------- history: each Back/Forward entry remembers its scroll position and page state ---------------- */
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+let routing = false;
+function saveEntry(extra) {
+  if (routing) return;
+  try { history.replaceState(Object.assign({}, history.state, {scrollY: Math.round(window.scrollY)}, extra), '', location.href); } catch (_) {}
+}
+let saveTimer;
+window.addEventListener('scroll', () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => saveEntry(), 120); }, {passive: true});
+document.addEventListener('click', () => { clearTimeout(saveTimer); saveEntry(); }, true);   // save before a link changes the page
+window.addEventListener('pagehide', () => saveEntry());
+
+/* ---------------- header behaviour ---------------- */
+const header = $('#site-header');
+function onScroll() { header.classList.toggle('solid', document.body.classList.contains('page') || window.scrollY > 60); }
+window.addEventListener('scroll', onScroll, {passive: true});
+$('#burger').onclick = () => document.body.classList.toggle('menu-open');
+document.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) location.hash = g.dataset.go; });
+
+/* ---------------- cart drawer ---------------- */
+function openDrawer(open = true) { $('#drawer').classList.toggle('open', open); $('#drawer').setAttribute('aria-hidden', String(!open)); $('#scrim').hidden = !open; if (open) renderDrawer(); }
+$('#cart-btn').onclick = () => openDrawer(true);
+$('#drawer-close').onclick = $('#scrim').onclick = () => openDrawer(false);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') openDrawer(false); });
+async function loadCart() { state.cart = await api('/cart'); $('#cart-count').textContent = state.cart.count; }
+function lineHtml(l, editable) {
+  return `<div class="line"><img src="${esc(l.image)}" alt=""><div><h4>${esc(l.name)}</h4><small>${esc(l.color)} · ${esc(l.size)} · ${vnd(l.current_price)}</small>
+  ${l.available ? '' : '<small class="bad">Insufficient stock or not on sale</small>'}
+  ${editable ? `<div class="qty" style="margin-top:8px"><button data-q="${l.sku_id}" data-d="-1" aria-label="Decrease">−</button><input value="${l.quantity}" readonly aria-label="Quantity"><button data-q="${l.sku_id}" data-d="1" aria-label="Increase">+</button></div>` : `<small>× ${l.quantity}</small>`}
+  </div><b>${vnd(l.subtotal)}</b></div>`;
+}
+function renderDrawer() {
+  const c = state.cart, body = $('#drawer-body');
+  if (!c.lines.length) { body.innerHTML = '<p class="empty">Your cart is empty.</p><a class="btn dark full" href="#/shop" onclick="openDrawer(false)">CONTINUE SHOPPING <span>↗</span></a>'; return; }
+  body.innerHTML = `<div class="summary">${c.lines.map(l => lineHtml(l, true)).join('')}</div>
+    <div class="total"><span>SUBTOTAL</span><span>${vnd(c.total)}</span></div>
+    <p class="status">Items in the cart are not reserved; price and stock are checked again when you order.</p>
+    <a class="btn dark full" href="#/checkout">CHECKOUT <span>↗</span></a>`;
+  $$('[data-q]', body).forEach(b => b.onclick = async () => {
+    const line = c.lines.find(l => l.sku_id === +b.dataset.q);
+    try { state.cart = await api('/cart/items', {method: 'PUT', body: {sku_id: line.sku_id, quantity: line.quantity + +b.dataset.d}}); $('#cart-count').textContent = state.cart.count; renderDrawer(); }
+    catch (e) { toast(e.message); }
+  });
+}
+window.openDrawer = openDrawer;
+
+/* ---------------- product card (SEESON-like) ---------------- */
+function card(p) {
+  const imgs = p.images.length > 1 ? p.images : [];
+  const sw = imgs.length
+    ? imgs.slice(0, 4).map((u, i) => `<span class="swatch ${i ? '' : 'on'}" data-img="${esc(u)}"><img src="${esc(u)}" alt=""></span>`).join('') + (imgs.length > 4 ? `<span class="plus">+${imgs.length - 4}</span>` : '')
+    : p.colors.map(c => `<span class="dot" title="${esc(c)}" style="background:${COLOR_HEX[c] || '#999'}"></span>`).join('');
+  const href = `#/product/${p.id}`;
+  return `<article class="card">
+    <div class="card-media"><a href="${href}" tabindex="-1" aria-hidden="true"><img class="${imgClass(p.images[0] || '')}" src="${esc(p.images[0] || '')}" alt="" loading="lazy"></a>
+      <span class="badge">${KIND[p.kind]}</span>${p.in_stock ? '' : '<span class="badge out">SOLD OUT</span>'}
+      <div class="card-actions"><button type="button" class="card-btn" data-quick="${p.id}" aria-label="Quick view: ${esc(p.name)}">QUICK VIEW</button>${p.in_stock ? `<button type="button" class="card-btn dark" data-add="${p.id}" aria-label="Add to cart: ${esc(p.name)}">ADD TO CART</button>` : `<a class="card-btn dark" href="${href}">VIEW DETAILS</a>`}</div></div>
+    <a class="card-body" href="${href}"><div class="swatches">${sw}</div>
+    <h3>${esc(p.name)}</h3><div class="meta">${esc(p.brand)} · ${p.colors.length} colour${p.colors.length === 1 ? "" : "s"}</div>
+    <div class="price">${p.in_stock ? priceText(p) : 'Sold out'}</div>${p.showScore ? `<div class="score">Similarity ${p.score}</div>` : ''}</a></article>`;
+}
+
+/* ---------------- quick view: blurred backdrop, a few photos and key specs ---------------- */
+// images follow the colour order (image i shows colour i); say so when the chosen colour has no photo of its own
+const photoNote = (p, color) => p.colors.length > 1 && p.colors.indexOf(color) >= p.images.length
+  ? `<p class="photo-note">No photo of the <b>${esc(color)}</b> colourway yet. The photo shows <b>${esc(p.colors[0])}</b>.</p>` : '';
+let qvReturnFocus = null;
+function closeQuickView() {
+  const box = $('#qv');
+  if (box.hidden) return;
+  box.classList.remove('open'); document.body.classList.remove('qv-lock');
+  setTimeout(() => { if (!box.classList.contains('open')) box.hidden = true; }, 250);
+  if (qvReturnFocus && document.contains(qvReturnFocus)) qvReturnFocus.focus();
+}
+async function addSkuToCart(skuId, qty = 1) {
+  state.cart = await api('/cart/items', {method: 'POST', body: {sku_id: skuId, quantity: qty}});
+  $('#cart-count').textContent = state.cart.count;
+}
+async function quickView(id, pick = false) {
+  const box = $('#qv'), panel = $('#qv-panel');
+  qvReturnFocus = document.activeElement;
+  panel.innerHTML = '<p class="loading">Loading…</p>';
+  box.hidden = false; document.body.classList.add('qv-lock');
+  requestAnimationFrame(() => box.classList.add('open'));
+  let p;
+  try { p = await api('/products/' + id); } catch (e) { panel.innerHTML = `<button class="qv-close" aria-label="Close">✕</button><p class="loading">${esc(e.message)}</p>`; return; }
+  const images = p.images.slice(0, 5);
+  let img = 0, color = (p.skus.find(k => k.stock > 0) || p.skus[0] || {}).color || p.colors[0], size = null, qty = 1;
+  function render(focusSel) {
+    const skus = p.skus.filter(k => k.color === color), sku = skus.find(k => k.size === size);
+    panel.innerHTML = `<button class="qv-close" aria-label="Close quick view">✕</button>
+      <div class="qv-gallery"><div class="qv-main"><img class="${imgClass(images[img] || '')}" src="${esc(images[img] || '')}" alt="${esc(p.name)}"></div>${photoNote(p, color)}
+        ${images.length > 1 ? `<div class="qv-thumbs">${images.map((u, i) => `<button data-qi="${i}" class="${i === img ? 'on' : ''}" aria-label="Photo ${i + 1}"><img class="${imgClass(u)}" src="${esc(u)}" alt=""></button>`).join('')}</div>` : ''}</div>
+      <div class="qv-info"><span class="eyebrow">${KIND[p.kind]} · ${esc(p.brand)}</span>
+        <h2 id="qv-title">${esc(p.name)}</h2>
+        <div class="qv-price">${sku ? vnd(sku.price) : p.in_stock ? priceText(p) : 'Sold out'}</div>
+        <p class="qv-desc">${esc(p.description)}</p>
+        <table class="qv-spec">${p.specification.slice(0, 4).map(r => `<tr><td>${esc(r.label)}</td><td>${esc(r.value)}</td></tr>`).join('')}</table>
+        <div class="label"><span>COLOUR · ${esc(color)}</span></div>
+        <div class="chips">${p.colors.map(c => `<button class="chip ${c === color ? 'on' : ''}" data-qc="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+        <div class="label ${pick && !size ? 'qv-need' : ''}"><span>SIZE</span>${p.kind === 'SHOE' ? '<span>EU</span>' : ''}</div>
+        <div class="chips">${skus.map(k => `<button class="chip ${k.size === size ? 'on' : ''}" data-qs="${esc(k.size)}" ${k.stock ? '' : 'disabled'}>${esc(k.size)}</button>`).join('')}</div>
+        <div class="stock">${sku ? `${sku.stock} in stock · SKU ${esc(sku.code)}` : 'Choose a size to add it to your cart.'}</div>
+        <div class="label"><span>QUANTITY</span></div>
+        <div class="qv-buy"><div class="qty"><button id="qv-m" aria-label="Decrease">−</button><input id="qv-q" value="${qty}" inputmode="numeric" aria-label="Quantity"><button id="qv-p" aria-label="Increase">+</button></div>
+          <button class="btn dark" id="qv-add" ${sku && sku.stock ? '' : 'disabled'}>ADD TO CART <span>+</span></button></div>
+        <a class="qv-more" href="#/product/${p.id}">View full details, sizes and description <span aria-hidden="true">↗</span></a></div>`;
+    $('#qv-m', panel).onclick = () => { qty = Math.max(1, qty - 1); $('#qv-q', panel).value = qty; };
+    $('#qv-p', panel).onclick = () => { qty += 1; $('#qv-q', panel).value = qty; };
+    $('#qv-q', panel).oninput = () => { qty = Math.max(1, parseInt($('#qv-q', panel).value, 10) || 1); };
+    $$('[data-qi]', panel).forEach(b => b.onclick = () => { img = +b.dataset.qi; render(`[data-qi="${img}"]`); });
+    $$('[data-qc]', panel).forEach(b => b.onclick = () => { color = b.dataset.qc; size = null; const i = p.colors.indexOf(color); if (images[i]) img = i; render(`[data-qc="${CSS.escape(color)}"]`); });
+    $$('[data-qs]', panel).forEach(b => b.onclick = () => { size = b.dataset.qs; render('#qv-add'); });
+    $('#qv-add', panel).onclick = async () => {
+      try { await addSkuToCart(sku.id, qty); closeQuickView(); openDrawer(true); } catch (e) { toast(e.message); }
+    };
+    const f = focusSel && $(focusSel, panel);
+    if (f) f.focus();
+  }
+  render();
+  ((pick && $('[data-qs]:not([disabled])', panel)) || $('.qv-close', panel)).focus();
+}
+async function quickAdd(id, btn) {
+  // one sellable SKU (e.g. a free-size bag): add it straight away; otherwise let the customer pick colour and size
+  btn.disabled = true;
+  try {
+    const p = await api('/products/' + id), sellable = p.skus.filter(k => k.stock > 0);
+    if (sellable.length === 1) { await addSkuToCart(sellable[0].id); openDrawer(true); }
+    else quickView(id, true);
+  } catch (e) { toast(e.message); }
+  btn.disabled = false;
+}
+document.addEventListener('click', e => {
+  const q = e.target.closest('[data-quick]');
+  if (q) { e.preventDefault(); quickView(+q.dataset.quick); return; }
+  const a = e.target.closest('[data-add]');
+  if (a) { e.preventDefault(); quickAdd(+a.dataset.add, a); return; }
+  if (e.target.closest('.qv-close') || e.target.id === 'qv') closeQuickView();
+});
+document.addEventListener('keydown', e => {
+  const box = $('#qv');
+  if (box.hidden) return;
+  if (e.key === 'Escape') { closeQuickView(); return; }
+  if (e.key === 'Tab') {                                     // keep keyboard focus inside the dialog
+    const f = $$('button, a[href]', $('#qv-panel'));
+    if (!f.length) return;
+    if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+  }
+});
+function wireSwatches(root) {
+  $$('.swatch', root).forEach(s => s.addEventListener('mouseenter', () => {
+    const c = s.closest('.card'); $('.card-media img', c).src = s.dataset.img; $$('.swatch', c).forEach(x => x.classList.toggle('on', x === s));
+  }));
+}
+async function products() { if (!state.products) state.products = await api('/products'); return state.products; }
+
+/* ---------------- pages ---------------- */
+async function home() {
+  document.body.classList.remove('page');
+  const all = await products();
+  const shoes = all.filter(p => p.kind === 'SHOE').slice(0, 8), acc = all.filter(p => p.kind === 'ACCESSORY').slice(0, 4);
+  view.innerHTML = `
+  <section class="hero"><div class="hero-image"></div>
+    <div class="hero-content"><span class="eyebrow">THE COURT COLLECTION / 2026</span><h1>OWN THE<br><em>court.</em></h1>
+      <a class="btn light" href="#/shop?kind=SHOE">EXPLORE THE COLLECTION <span>↗</span></a></div>
+    <div class="hero-bottom"><span>BUILT FOR THE GAME</span><span>01 / 03</span></div></section>
+  <div class="ticker" aria-hidden="true"><div>${'<span>BUILT FOR THE GAME</span><span>✳</span><span>MADE FOR YOUR MOMENT</span><span>✳</span>'.repeat(6)}</div></div>
+  <section class="section"><div class="section-head"><div><span class="eyebrow">NEW DESIGNS</span><h2 class="big">Basketball <em>shoes</em></h2></div>
+    <a class="more" href="#/shop?kind=SHOE"><span>VIEW ALL</span><i aria-hidden="true">↗</i></a></div><div class="grid">${shoes.map(card).join('')}</div></section>
+  <section class="section" style="padding-top:0"><div class="section-head"><div><span class="eyebrow">COMPLETE YOUR KIT</span><h2 class="big">Basketball <em>accessories</em></h2></div>
+    <p>Socks, insoles, laces, sleeves and shoe bags, in the same cart and order as your shoes.</p><a class="more" href="#/shop?kind=ACCESSORY"><span>VIEW ALL</span><i aria-hidden="true">↗</i></a></div>
+    <div class="grid">${acc.map(card).join('')}</div></section>
+  <section class="split"><div class="photo"></div><div class="copy"><span class="eyebrow">THE CLUTCH MINDSET</span><h2 class="big">Every game<br>has a <em>moment.</em></h2>
+    <p>Can't remember the model? Say what you want or upload a photo. Clutch finds the closest designs, while prices and sizes always come from the current catalogue.</p>
+    <a class="more" href="#/shop"><span>SEARCH BY VOICE / IMAGE</span><i aria-hidden="true">↗</i></a></div></section>
+  <section class="section"><div class="section-head"><div><span class="eyebrow">FLAGSHIP STORES</span><h2 class="big">Flagship <em>stores</em></h2></div></div>
+    <div class="stores"><div class="store"><h3>Clutch Hanoi</h3><p>Hue Street, Hai Ba Trung, Hanoi</p><p>9.00 AM – 10.00 PM</p></div>
+    <div class="store"><h3>Clutch Saigon</h3><p>Le Loi, District 1, Ho Chi Minh City</p><p>9.00 AM – 10.00 PM</p></div></div>
+    <p class="status" style="margin-top:14px">Illustrative addresses for a coursework prototype.</p></section>
+  <section class="closing"><span class="eyebrow">YOUR GAME. YOUR WAY.</span><h2 class="big">See you on<br>the <em>court.</em></h2><a href="#/shop" class="btn dark">SHOP NOW <span>↗</span></a></section>`;
+  wireSwatches(view);
+}
+
+/* --- shop with keyword / voice / image search (UC-05) --- */
+async function shop(params, restore) {
+  const kind = params.get('kind') || '';
+  const tab = (k, t) => `<a href="#/shop${k ? '?kind=' + k : ''}" class="${kind === k ? 'on' : ''}">${t}</a>`;
+  const sizes = kind === 'ACCESSORY' ? ['S', 'M', 'L', 'Free size'] : ['39', '40', '41', '42', '43', '44'];
+  view.innerHTML = `<section class="wide"><span class="eyebrow">SHOP</span><h1 class="big" style="margin-bottom:26px">${kind === 'SHOE' ? 'Basketball <em>shoes</em>' : kind === 'ACCESSORY' ? 'Basketball <em>accessories</em>' : 'All <em>products</em>'}</h1>
+    <div class="tabs">${tab('', 'ALL')}${tab('SHOE', 'BASKETBALL SHOES')}${tab('ACCESSORY', 'ACCESSORIES')}</div>
+    <div class="toolbar"><form class="searchbox" id="sf"><span aria-hidden="true">⌕</span><input id="q" placeholder="Search name, brand, colour, cut…" aria-label="Keyword"></form>
+      <button class="tool" id="voice" type="button">🎙 VOICE</button>
+      <label class="tool" tabindex="0">▧ IMAGE<input type="file" id="img" accept="image/jpeg,image/png,image/webp"></label>
+      <select id="size" aria-label="Size"><option value="">ALL SIZES</option>${sizes.map(s => `<option>${s}</option>`).join('')}</select>
+      <select id="maxp" aria-label="Price"><option value="">ANY PRICE</option><option value="500000">UNDER 500,000</option><option value="2500000">UNDER 2,500,000</option><option value="3000000">UNDER 3,000,000</option></select>
+      <label class="tool"><input type="checkbox" id="stock" style="display:inline"> IN STOCK</label></div>
+    <div id="voicebox"></div><div id="imgbox"></div><p class="status" id="st"></p><div class="grid" id="res"></div></section>`;
+  const filters = () => ({kind: kind || null, size: $('#size').value || null, max_price: $('#maxp').value || null, in_stock: $('#stock').checked});
+  const statusText = {OK: '', EMPTY: 'No matching products. Try another keyword or filter.', LOW_RELEVANCE: 'Low relevance: the results below are only similar products.', NEEDS_TEXT: 'Could not process this input, please search by text.'};
+  function show(r, label) {
+    r.items.forEach(i => { i.showScore = r.mode === 'image'; });
+    $('#res').innerHTML = r.items.map(card).join(''); wireSwatches($('#res'));
+    $('#st').innerHTML = `<b>${r.items.length}</b> results · ${label}${r.status !== 'OK' ? ' · ' + esc(r.message || statusText[r.status] || r.status) : ''}`;
+  }
+  let last = {mode: 'keyword', query: ''};
+  const remember = vector => saveEntry({shop: {mode: last.mode, query: last.query, vector,
+    size: $('#size').value, maxp: $('#maxp').value, stock: $('#stock').checked}});
+  async function runText(mode = 'keyword', query = $('#q').value) {
+    last = {mode, query}; remember(null);
+    try { show(await api('/search', {method: 'POST', body: {query, mode, filters: filters()}}), mode === 'voice' ? `voice “${esc(query)}”` : query ? `keyword “${esc(query)}”` : 'all'); }
+    catch (e) { $('#st').textContent = e.message; }
+  }
+  let lastVector = null;
+  async function runImage() {
+    remember(lastVector);
+    try { show(await api('/search/image', {method: 'POST', body: {vector: lastVector, model_version: IMAGE_MODEL, filters: filters()}}), 'image (similar products)'); }
+    catch (e) { $('#st').textContent = e.message + ' You can search by text instead.'; }
+  }
+  $('#sf').onsubmit = e => { e.preventDefault(); $('#imgbox').innerHTML = ''; lastVector = null; runText(); };
+  let timer; $('#q').oninput = () => { clearTimeout(timer); timer = setTimeout(() => { lastVector = null; runText(); }, 250); };
+  ['#size', '#maxp', '#stock'].forEach(s => $(s).onchange = () => lastVector ? runImage() : runText(last.mode, last.query));
+  // voice: browser speech recognition -> editable transcript -> confirmed text search (UC-05.2)
+  $('#voice').onclick = () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const box = $('#voicebox');
+    const confirmBox = text => { box.innerHTML = `<form class="transcript" id="vf"><span class="eyebrow">YOU SAID</span><input id="vt" value="${esc(text)}" aria-label="Recognised text"><button class="mini">CONFIRM SEARCH</button></form>`;
+      $('#vf').onsubmit = e => { e.preventDefault(); const t = $('#vt').value.trim(); if (!t) return; box.innerHTML = ''; $('#q').value = t; lastVector = null; runText('voice', t); }; $('#vt').focus(); };
+    if (!SR) { toast('This browser does not support speech recognition. Please type a keyword.'); confirmBox(''); return; }
+    const rec = new SR(); rec.lang = navigator.language || 'en-US'; rec.interimResults = false; rec.maxAlternatives = 1;
+    box.innerHTML = '<div class="transcript"><span class="eyebrow">LISTENING…</span><span class="status" style="margin:0">Say a product name or describe it.</span></div>';
+    rec.onresult = e => confirmBox(e.results[0][0].transcript);
+    rec.onerror = () => { toast('Speech not recognised. Please type or edit the text.'); confirmBox(''); };
+    rec.start(); setTimeout(() => { try { rec.stop(); } catch (_) {} }, 10000);
+  };
+  // image: validate, encode with the baseline colour-histogram encoder, then search the index (UC-05.3)
+  $('#img').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(f.type) || f.size > 5 * 1024 * 1024) { $('#st').textContent = 'Invalid file: JPEG, PNG or WebP up to 5 MB only.'; return; }
+    const url = URL.createObjectURL(f);
+    try { lastVector = await encodeImage(url); } catch (_) { $('#st').textContent = 'Could not read this image. Choose another image or search by text.'; return; }
+    $('#imgbox').innerHTML = `<div class="query-image"><img src="${url}" alt="Query image"><span>Your photo is processed in the browser only; the server receives just a colour vector (${IMAGE_MODEL}).</span></div>`;
+    $('#q').value = ''; runImage();
+  };
+  if (restore) {                                   // coming back: same keyword, filters and results as before
+    $('#size').value = restore.size || ''; $('#maxp').value = restore.maxp || ''; $('#stock').checked = !!restore.stock;
+    if (restore.vector) {
+      lastVector = restore.vector;
+      $('#imgbox').innerHTML = '<div class="query-image"><span>Showing the results of your earlier photo search. Upload a photo again to change it.</span></div>';
+      await runImage();
+    } else {
+      $('#q').value = restore.mode === 'keyword' ? restore.query || '' : '';
+      await runText(restore.mode || 'keyword', restore.query || '');
+    }
+  } else await runText();
+}
+
+/* colour histogram 4x4x4 (64 bins), L2-normalised; same encoder for catalogue images and queries */
+function encodeImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image(); img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+      g.drawImage(img, 0, 0, 64, 64);
+      const d = g.getImageData(0, 0, 64, 64).data, h = new Array(64).fill(0);
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], gg = d[i + 1], b = d[i + 2];
+        if (r > 225 && gg > 222 && b > 215 && Math.abs(r - b) < 18) continue;   // ignore near-white studio background
+        h[(r >> 6) * 16 + (gg >> 6) * 4 + (b >> 6)] += 1;
+      }
+      const n = Math.sqrt(h.reduce((s, x) => s + x * x, 0)) || 1; resolve(h.map(x => +(x / n).toFixed(5)));
+    };
+    img.onerror = reject; img.src = src;
+  });
+}
+
+/* --- product detail (UC-04) and add to cart (UC-06) --- */
+async function productPage(id) {
+  let p;
+  try { p = await api('/products/' + id); } catch (e) { view.innerHTML = `<p class="loading">${esc(e.message)}</p>`; return; }
+  let color = p.colors[0], size = null, qty = 1, img = 0;
+  function render() {
+    const skus = p.skus.filter(s => s.color === color), sku = skus.find(s => s.size === size);
+    view.innerHTML = `<section class="pdp"><div class="gallery"><div class="main"><img class="${imgClass(p.images[img])}" src="${esc(p.images[img])}" alt="${esc(p.name)}"></div>${photoNote(p, color)}
+      ${p.images.length > 1 ? `<div class="thumbs">${p.images.map((u, i) => `<button data-i="${i}" class="${i === img ? 'on' : ''}" aria-label="Image ${i + 1}"><img src="${esc(u)}" alt=""></button>`).join('')}</div>` : ''}</div>
+      <div class="info"><div class="crumb"><a href="#/shop?kind=${p.kind}">${KIND[p.kind]}</a> / ${esc(p.brand)}</div><h1>${esc(p.name)}</h1>
+        <div class="price">${sku ? vnd(sku.price) : priceText(p)}</div><p class="desc">${esc(p.description)}</p>
+        <div class="label"><span>COLOUR · ${esc(color)}</span></div><div class="chips">${p.colors.map(c => `<button class="chip ${c === color ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+        <div class="label"><span>SIZE</span>${p.kind === 'SHOE' ? '<span>EU</span>' : ''}</div><div class="chips">${skus.map(s => `<button class="chip ${s.size === size ? 'on' : ''}" data-s="${esc(s.size)}" ${s.stock ? '' : 'disabled'}>${esc(s.size)}</button>`).join('')}</div>
+        <div class="stock">${sku ? `${sku.stock} in stock · SKU ${esc(sku.code)}` : 'Choose a size to see the available quantity.'}</div>
+        <div class="label"><span>QUANTITY</span></div><div class="qty"><button id="qm" aria-label="Decrease">−</button><input id="qv" value="${qty}" inputmode="numeric" aria-label="Quantity"><button id="qp" aria-label="Increase">+</button></div>
+        <div style="margin-top:22px"><button class="btn dark full" id="add" ${sku && sku.stock ? '' : 'disabled'}>ADD TO CART <span>↗</span></button></div>
+        <table class="spec">${p.specification.map(s => `<tr><td>${esc(s.label)}</td><td>${esc(s.value)}</td></tr>`).join('')}<tr><td>Brand</td><td>${esc(p.brand)}</td></tr></table></div></section>`;
+    $$('[data-i]').forEach(b => b.onclick = () => { img = +b.dataset.i; render(); });
+    $$('[data-c]').forEach(b => b.onclick = () => { color = b.dataset.c; size = null; const i = p.colors.indexOf(color); if (p.images[i]) img = i; render(); });
+    $$('[data-s]').forEach(b => b.onclick = () => { size = b.dataset.s; render(); });
+    $('#qm').onclick = () => { qty = Math.max(1, qty - 1); $('#qv').value = qty; };
+    $('#qp').onclick = () => { qty += 1; $('#qv').value = qty; };
+    $('#qv').oninput = () => { qty = parseInt($('#qv').value, 10) || 1; };
+    $('#add').onclick = async () => {
+      if (!sku) return toast('Please choose a colour and a size.');
+      try { state.cart = await api('/cart/items', {method: 'POST', body: {sku_id: sku.id, quantity: qty}}); $('#cart-count').textContent = state.cart.count; openDrawer(true); }
+      catch (e) { toast(e.message); }
+    };
+  }
+  render();
+}
+
+/* --- checkout (UC-08) --- */
+async function checkout() {
+  await loadCart();
+  const c = state.cart, requestId = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()).toString();
+  if (!c.lines.length) { view.innerHTML = '<section class="narrow"><h1 class="big">Your cart is <em>empty</em></h1><p class="empty">Choose a product before placing an order.</p><a class="btn dark" href="#/shop">SHOP <span>↗</span></a></section>'; return; }
+  let accepted = c.total;
+  const units = c.lines.reduce((n, l) => n + l.quantity, 0);
+  view.innerHTML = `<section class="twocol checkout"><div class="twocol-main"><span class="eyebrow">CHECKOUT</span><h1 class="big">Confirm your <em>order</em></h1>
+    <p class="lead">Enter who receives the order and where to deliver it. You can review every item on the right before placing the order.</p>
+    <h4 class="sec-title">DELIVERY DETAILS</h4>
+    <form id="cf"><label class="field"><span>RECIPIENT NAME</span><input name="name" required maxlength="100" value="${esc(state.user?.role === 'customer' ? state.user.name : '')}"></label>
+    <label class="field"><span>PHONE NUMBER</span><input name="phone" required inputmode="numeric" maxlength="15"></label>
+    <label class="field"><span>DELIVERY ADDRESS</span><textarea name="address" rows="3" required maxlength="300"></textarea></label>
+    <div id="msg"></div><button class="btn dark full" id="pay">PLACE ORDER <span>↗</span></button>
+    <p class="status">The order is recorded, not paid. Price and stock are re-checked before saving.</p></form></div>
+    <aside class="twocol-side"><div class="co-summary"><div class="co-head"><span>YOUR ORDER</span><span>${c.lines.length} product${c.lines.length === 1 ? '' : 's'} · ${units} unit${units === 1 ? '' : 's'}</span></div>
+      <div class="summary">${c.lines.map(l => lineHtml(l, false)).join('')}</div>
+      <div class="total"><span>TOTAL</span><span id="tot">${vnd(c.total)}</span></div>
+      <a class="co-edit" href="#/shop" onclick="event.preventDefault(); openDrawer(true)">Edit cart</a></div></aside></section>`;
+  $('#cf').onsubmit = async e => {
+    e.preventDefault(); $$('.field').forEach(f => f.classList.remove('err'));
+    const fd = Object.fromEntries(new FormData(e.target)); $('#pay').disabled = true;
+    try {
+      const r = await api('/orders', {method: 'POST', body: {request_id: requestId, delivery: fd, accepted_total: accepted}});
+      await loadCart();
+      view.innerHTML = `<section class="narrow"><span class="eyebrow">ORDER RECORDED</span><h1 class="big">Thank <em>you.</em></h1>
+        <div class="note ok">Order code: <b>${esc(r.order_code)}</b><br>Total: <b>${vnd(r.total)}</b><br>Keep the order code and phone number to track your order.</div>
+        <a class="btn dark" href="#/track?code=${esc(r.order_code)}">TRACK ORDER <span>↗</span></a></section>`;
+    } catch (err) {
+      $('#pay').disabled = false;
+      if (err.code === 'PRICE_CHANGED') {
+        await loadCart(); accepted = state.cart.total; $('#tot').textContent = vnd(accepted);
+        $('#msg').innerHTML = `<div class="note warn">The price has changed. The new total is <b>${vnd(accepted)}</b>. Press the button again to order at the new total.</div>`;
+      } else {
+        if (err.field) { const f = e.target.elements[err.field]; if (f) f.closest('.field').classList.add('err'); }
+        $('#msg').innerHTML = `<div class="note warn">${esc(err.message)}</div>`;
+      }
+    }
+  };
+}
+
+/* --- track order (UC-09) --- */
+async function track(params, restore) {
+  view.innerHTML = `<section class="twocol track"><div class="twocol-main"><span class="eyebrow">TRACK ORDER</span><h1 class="big">Your <em>order</em></h1>
+    <p class="lead">Enter the order code shown after checkout and the phone number used for the order.</p>
+    <form id="tf"><label class="field"><span>ORDER CODE</span><input name="code" required value="${esc(params.get('code') || '')}" placeholder="CL-XXXXXX"></label>
+    <label class="field"><span>PHONE USED FOR THE ORDER</span><input name="phone" required inputmode="numeric"></label>
+    <button class="btn dark full">LOOK UP <span>↗</span></button></form></div>
+    <div class="twocol-side" id="tr"><div class="track-empty"><b>Your order will appear here</b>
+      The order code looks like <strong>CL-8F26B3</strong>. You will see what you bought, the price of each item, the total and the delivery details.</div></div></section>`;
+  async function lookUp(code, phone) {
+    try {
+      const o = await api(`/orders/track?code=${encodeURIComponent(code)}&phone=${encodeURIComponent(phone)}`);
+      $('#tr').innerHTML = orderHtml(o); saveEntry({track: {code, phone}});
+    } catch (err) { $('#tr').innerHTML = `<div class="note warn">${esc(err.message)}</div>`; }
+  }
+  $('#tf').onsubmit = e => { e.preventDefault(); const fd = new FormData(e.target); lookUp(fd.get('code'), fd.get('phone')); };
+  if (restore) { $('#tf').code.value = restore.code; $('#tf').phone.value = restore.phone; await lookUp(restore.code, restore.phone); }
+}
+const ORDER_STATUS = {
+  RECORDED: ['Order recorded', 'Clutch has received your order and reserved the items. Payment and delivery are arranged with you directly by the store; this page shows the status recorded in the system, not live parcel tracking.']
+};
+const fmtDate = t => { const d = new Date(String(t).replace(' ', 'T')); return isNaN(d) ? esc(t) : d.toLocaleString('en-GB', {day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'}); };
+const maskPhone = ph => { const x = String(ph || ''); return x.length > 4 ? '•'.repeat(x.length - 4) + x.slice(-4) : esc(x); };
+const orderHtml = o => {
+  const units = o.items.reduce((n, i) => n + i.quantity, 0), st = ORDER_STATUS[o.status] || [o.status, ''];
+  return `<article class="order">
+  <header class="order-head"><div><span class="order-k">ORDER CODE</span><b class="order-code">${esc(o.order_code)}</b></div>
+    <span class="order-badge">${esc(st[0])}</span></header>
+  <dl class="order-meta"><div><dt>Placed on</dt><dd>${fmtDate(o.created_at)}</dd></div>
+    <div><dt>Items</dt><dd>${o.items.length} product${o.items.length === 1 ? '' : 's'} · ${units} unit${units === 1 ? '' : 's'}</dd></div>
+    <div><dt>Order total</dt><dd>${vnd(o.total_amount)}</dd></div></dl>
+  ${st[1] ? `<p class="order-note">${esc(st[1])}</p>` : ''}
+  <h4 class="order-sec">WHAT YOU ORDERED</h4>
+  <div class="order-items">${o.items.map(i => `<div class="order-item">
+    <a href="#/product/${i.product_id}" class="order-img">${i.image ? `<img class="${imgClass(i.image)}" src="${esc(i.image)}" alt="">` : ''}</a>
+    <div><a href="#/product/${i.product_id}" class="order-name">${esc(i.name)}</a>
+      <div class="order-attrs"><span>Colour <b>${esc(i.color)}</b></span><span>Size <b>${esc(i.size)}</b></span><span>Qty <b>${i.quantity}</b></span></div>
+      <div class="order-unit">${vnd(i.price)} each</div></div>
+    <b class="order-line-total">${vnd(i.price * i.quantity)}</b></div>`).join('')}</div>
+  <div class="order-total"><span>TOTAL</span><span>${vnd(o.total_amount)}</span></div>
+  <h4 class="order-sec">DELIVERY DETAILS</h4>
+  <dl class="order-delivery"><div><dt>Recipient</dt><dd>${esc(o.delivery.recipient_name)}</dd></div>
+    <div><dt>Phone</dt><dd>${maskPhone(o.delivery.phone)}</dd></div>
+    <div><dt>Address</dt><dd>${esc(o.delivery.address_snapshot)}</dd></div></dl></article>`;
+};
+
+/* --- customer account (UC-01, UC-02) --- */
+async function account() {
+  if (state.user?.role === 'customer') {
+    const orders = await api('/orders/mine');
+    const spent = orders.reduce((n, o) => n + o.total_amount, 0), units = orders.reduce((n, o) => n + o.items.reduce((m, i) => m + i.quantity, 0), 0);
+    view.innerHTML = `<section class="twocol account"><div class="twocol-main"><span class="eyebrow">ACCOUNT</span><h1 class="big">Hello, <em>${esc(state.user.name)}</em></h1>
+      <div class="acc-card"><div class="co-head"><span>YOUR PROFILE</span></div>
+        <dl class="order-delivery"><div><dt>Full name</dt><dd>${esc(state.user.name)}</dd></div>
+          ${state.user.login ? `<div><dt>Username</dt><dd>${esc(state.user.login)}</dd></div>` : ''}
+          <div><dt>Account</dt><dd>Customer</dd></div></dl></div>
+      <div class="acc-stats"><div><b>${orders.length}</b><span>order${orders.length === 1 ? '' : 's'}</span></div>
+        <div><b>${units}</b><span>unit${units === 1 ? '' : 's'} bought</span></div>
+        <div><b>${spent ? new Intl.NumberFormat('en-US').format(spent) : '0'}</b><span>VND in total</span></div></div>
+      <div class="acc-actions"><a class="btn dark" href="#/shop">CONTINUE SHOPPING <span>↗</span></a><button class="btn" id="lo">LOG OUT <span>→</span></button></div></div>
+      <div class="twocol-side"><h4 class="sec-title" style="margin-top:0">YOUR ORDERS</h4>
+        ${orders.length ? orders.map(orderHtml).join('') : `<div class="track-empty"><b>No orders yet</b>Orders you place while logged in will appear here with their items, prices and delivery details.</div>`}</div></section>`;
+    $('#lo').onclick = logout; return;
+  }
+  let mode = 'login';
+  const render = () => {
+    view.innerHTML = `<section class="twocol account"><div class="twocol-main"><span class="eyebrow">CUSTOMER ACCOUNT</span><h1 class="big">${mode === 'login' ? 'Log <em>in</em>' : 'Sign <em>up</em>'}</h1>
+      <div class="switch"><button class="${mode === 'login' ? 'on' : ''}" data-m="login">LOG IN</button><button class="${mode === 'register' ? 'on' : ''}" data-m="register">SIGN UP</button></div>
+      <form id="af"><label class="field"><span>USERNAME</span><input name="login" required autocomplete="username"></label>
+      ${mode === 'register' ? '<label class="field"><span>FULL NAME</span><input name="name" required></label><label class="field"><span>PHONE NUMBER</span><input name="phone" required inputmode="numeric"></label><label class="field"><span>EMAIL (OPTIONAL)</span><input name="email" type="email"></label>' : ''}
+      <label class="field"><span>PASSWORD</span><input name="password" type="password" required autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}"></label>
+      <div id="msg"></div><button class="btn dark full">${mode === 'login' ? 'LOG IN' : 'CREATE ACCOUNT'} <span>↗</span></button></form>
+      <p class="status">Demo account: <b>demo</b> / <b>demo123</b>. You can order without logging in.</p></div>
+      <aside class="twocol-side"><div class="acc-card"><div class="co-head"><span>WHY HAVE AN ACCOUNT</span></div>
+        <ul class="acc-perks"><li><b>All your orders in one place</b>See every order with its items, prices and delivery details, without typing the order code.</li>
+          <li><b>Faster checkout</b>Your name is filled in for you when you place an order.</li>
+          <li><b>No account needed to buy</b>You can still order as a guest and look the order up later with its code and phone number.</li></ul>
+        <a class="co-edit" href="#/track">Track an order without an account ↗</a></div></aside></section>`;
+    $$('[data-m]').forEach(b => b.onclick = () => { mode = b.dataset.m; render(); });
+    $('#af').onsubmit = async e => {
+      e.preventDefault();
+      try { const r = await api(mode === 'login' ? '/auth/login' : '/auth/register', {method: 'POST', body: Object.fromEntries(new FormData(e.target))}); state.user = r.user; await loadCart(); account(); toast('Logged in.'); }
+      catch (err) { $('#msg').innerHTML = `<div class="note warn">${esc(err.message)}</div>`; }
+    };
+  };
+  render();
+}
+async function logout() { await api('/auth/logout', {method: 'POST', body: {}}); state.user = null; await loadCart(); toast('Logged out.'); location.hash = '#/'; }
+
+/* --- staff portal (UC-10 … UC-15) --- */
+async function staff() {
+  if (state.user?.role !== 'staff') {
+    view.innerHTML = `<section class="narrow"><span class="eyebrow">CLUTCH BACK OFFICE</span><h1 class="big">Staff <em>login</em></h1>
+      <form id="sl"><label class="field"><span>USERNAME</span><input name="login" required value="staff"></label><label class="field"><span>PASSWORD</span><input name="password" type="password" required></label>
+      <div id="msg"></div><button class="btn dark full">STAFF LOG IN <span>↗</span></button></form><p class="status">Demo account: <b>staff</b> / <b>clutch123</b>.</p></section>`;
+    $('#sl').onsubmit = async e => {
+      e.preventDefault();
+      try { state.user = (await api('/auth/staff-login', {method: 'POST', body: Object.fromEntries(new FormData(e.target))})).user; staff(); }
+      catch (err) { $('#msg').innerHTML = `<div class="note warn">${esc(err.message)}</div>`; }
+    };
+    return;
+  }
+  const [list, hist] = await Promise.all([api('/staff/products'), api('/staff/history')]);
+  const idx = await api('/staff/index/images');
+  view.innerHTML = `<section class="wide staff-page"><span class="eyebrow">CLUTCH BACK OFFICE · ${esc(state.user.name)}</span><h1 class="big">Manage <em>products</em></h1>
+    <div style="display:flex;gap:10px;margin:18px 0 30px;flex-wrap:wrap"><button class="mini" id="reindex">REBUILD IMAGE INDEX (${idx.indexed}/${idx.images.length})</button><button class="mini" id="lo">LOG OUT</button></div>
+    <div class="staff-grid"><div>${list.map(p => `<details class="note" ${p.id === +sessionStorage.getItem('open') ? 'open' : ''} data-p="${p.id}"><summary><b>${esc(p.name)}</b> · ${KIND[p.kind]} · ${esc(p.status)}</summary>
+      <form class="desc" data-id="${p.id}" data-upd="${esc(p.updated_at || '')}"><label class="field"><span>DESCRIPTION (UC-13)</span><textarea name="d" rows="3">${esc(p.description)}</textarea></label><button class="mini">SAVE DESCRIPTION</button></form>
+      <table class="table" style="margin-top:16px"><tr><th>SKU</th><th>COLOUR / SIZE</th><th>PRICE (UC-15)</th><th>QUANTITY (UC-14)</th></tr>
+      ${p.skus.map(s => `<tr><td>${esc(s.code)}</td><td>${esc(s.color)} / ${esc(s.size)}</td>
+        <td><form class="pr" data-id="${s.id}" data-v="${s.version}"><input name="price" value="${s.price}" inputmode="numeric"><button class="mini" style="margin-top:6px">CHANGE PRICE</button></form></td>
+        <td>In stock <b>${s.stock}</b><form class="qt" data-id="${s.id}" data-v="${s.version}"><input name="delta" placeholder="+5 / -2"><input name="reason" placeholder="Reason" style="margin-top:4px"><button class="mini" style="margin-top:6px">ADJUST</button></form></td></tr>`).join('')}</table></details>`).join('')}</div>
+      <div><h3 class="label">DESCRIPTION / PRICE HISTORY</h3>${hist.changes.map(h => `<div class="log"><b>${esc(h.changed_field)}</b> · ${esc(h.product)} ${h.sku_code ? '· ' + esc(h.sku_code) : ''}<br>${esc(h.old_value).slice(0, 80)} → ${esc(h.new_value).slice(0, 80)}<br><small>${esc(h.staff)} · ${esc(h.changed_at)}</small></div>`).join('') || '<p class="status">No changes yet.</p>'}
+      <h3 class="label" style="margin-top:30px">STOCK MOVEMENTS</h3>${hist.movements.map(m => `<div class="log"><b>${esc(m.source)}</b> · ${esc(m.sku_code)} · ${m.delta > 0 ? '+' : ''}${m.delta}<br>${esc(m.reason)}<br><small>${esc(m.staff || m.order_code || '')} · ${esc(m.occurred_at)}</small></div>`).join('') || '<p class="status">No movements yet.</p>'}</div></div></section>`;
+  const done = async (pid, promise) => { try { await promise; toast('Saved and recorded in the history.'); sessionStorage.setItem('open', pid); state.products = null; staff(); } catch (e) { toast(e.message); if (e.code === 'CONFLICT') staff(); } };
+  $$('form.desc').forEach(f => f.onsubmit = e => { e.preventDefault(); done(f.dataset.id, api(`/staff/products/${f.dataset.id}/description`, {method: 'PATCH', body: {description: f.d.value, updated_at: f.dataset.upd}})); });
+  $$('form.pr').forEach(f => f.onsubmit = e => { e.preventDefault(); done(f.closest('[data-p]').dataset.p, api(`/staff/skus/${f.dataset.id}/price`, {method: 'PATCH', body: {price: f.price.value.replace(/[,.\s]/g, ''), version: +f.dataset.v}})); });
+  $$('form.qt').forEach(f => f.onsubmit = e => { e.preventDefault(); done(f.closest('[data-p]').dataset.p, api(`/staff/skus/${f.dataset.id}/quantity`, {method: 'PATCH', body: {delta: f.delta.value.replace('+', '').trim(), reason: f.reason.value, version: +f.dataset.v}})); });
+  $('#lo').onclick = logout;
+  $('#reindex').onclick = async () => {
+    $('#reindex').disabled = true; $('#reindex').textContent = 'BUILDING…';
+    try {
+      const vectors = [];
+      for (const im of idx.images) vectors.push({image_id: im.image_id, vector: await encodeImage(im.image_url)});
+      const r = await api('/staff/index', {method: 'POST', body: {vectors, model_version: IMAGE_MODEL}});
+      toast(`Built index ${r.index_version}: ${r.indexed} images.`); staff();
+    } catch (e) { toast(e.message); $('#reindex').disabled = false; }
+  };
+}
+
+/* ---------------- router ---------------- */
+async function route() {
+  routing = true;
+  const saved = history.state || {};
+  try { await renderRoute(saved); } finally { routing = false; }
+  if (saved.scrollY) {
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));   // wait for layout
+    window.scrollTo(0, saved.scrollY);
+  }
+  onScroll();
+}
+async function renderRoute(saved) {
+  document.body.classList.remove('menu-open'); openDrawer(false); closeQuickView();
+  const [path, qs] = (location.hash.slice(1) || '/').split('?');
+  const params = new URLSearchParams(qs || '');
+  document.body.classList.toggle('page', path !== '/');
+  header.style.transition = 'none'; header.classList.toggle('solid', path !== '/'); void header.offsetWidth; header.style.transition = '';
+  $$('.main-nav a').forEach(a => a.classList.toggle('active', a.getAttribute('href') === location.hash));
+  view.innerHTML = '<p class="loading">Loading…</p>'; window.scrollTo(0, 0); onScroll();
+  try {
+    if (path === '/') await home();
+    else if (path === '/shop') await shop(params, saved.shop);
+    else if (path.startsWith('/product/')) await productPage(+path.split('/')[2]);
+    else if (path === '/checkout') await checkout();
+    else if (path === '/track') await track(params, saved.track);
+    else if (path === '/account') await account();
+    else if (path === '/staff') await staff();
+    else view.innerHTML = '<p class="loading">Page not found.</p>';
+  } catch (e) { view.innerHTML = `<p class="loading">${esc(e.message)}</p>`; }
+  onScroll();
+}
+window.addEventListener('hashchange', route);
+(async () => {
+  try { state.user = (await api('/auth/me')).user; } catch (_) { state.user = null; }
+  await loadCart().catch(() => {});
+  route();
+})();
