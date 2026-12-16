@@ -1,0 +1,257 @@
+{
+ "split": "photo",
+ "best_epoch": 14,
+ "lr": 0.001,
+ "zero_shot": {
+  "dev": {
+   "top1": 0.538,
+   "recall5": 0.769,
+   "mrr": 0.627,
+   "top1_model": 0.538,
+   "n": 13
+  },
+  "test": {
+   "top1": 0.262,
+   "recall5": 0.523,
+   "mrr": 0.389,
+   "top1_model": 0.308,
+   "n": 65
+  }
+ },
+ "fine_tuned": {
+  "dev": {
+   "top1": 0.769,
+   "recall5": 0.846,
+   "mrr": 0.821,
+   "top1_model": 0.846,
+   "n": 13
+  },
+  "test": {
+   "top1": 0.415,
+   "recall5": 0.692,
+   "mrr": 0.551,
+   "top1_model": 0.446,
+   "n": 65
+  }
+ },
+ "train_photos": 54,
+ "train_queries_total": 1998,
+ "epochs": [
+  {
+   "epoch": 1,
+   "loss": 8.0636,
+   "dev_top1": 0.538,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.644,
+   "dev_top1_model": 0.538,
+   "dev_n": 13
+  },
+  {
+   "epoch": 2,
+   "loss": 2.2636,
+   "dev_top1": 0.538,
+   "dev_recall5": 0.769,
+   "dev_mrr": 0.643,
+   "dev_top1_model": 0.615,
+   "dev_n": 13
+  },
+  {
+   "epoch": 3,
+   "loss": 0.8439,
+   "dev_top1": 0.538,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.67,
+   "dev_top1_model": 0.615,
+   "dev_n": 13
+  },
+  {
+   "epoch": 4,
+   "loss": 0.4501,
+   "dev_top1": 0.462,
+   "dev_recall5": 0.923,
+   "dev_mrr": 0.638,
+   "dev_top1_model": 0.538,
+   "dev_n": 13
+  },
+  {
+   "epoch": 5,
+   "loss": 0.4602,
+   "dev_top1": 0.615,
+   "dev_recall5": 0.769,
+   "dev_mrr": 0.695,
+   "dev_top1_model": 0.692,
+   "dev_n": 13
+  },
+  {
+   "epoch": 6,
+   "loss": 0.241,
+   "dev_top1": 0.615,
+   "dev_recall5": 0.923,
+   "dev_mrr": 0.715,
+   "dev_top1_model": 0.692,
+   "dev_n": 13
+  },
+  {
+   "epoch": 7,
+   "loss": 0.1939,
+   "dev_top1": 0.692,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.769,
+   "dev_top1_model": 0.769,
+   "dev_n": 13
+  },
+  {
+   "epoch": 8,
+   "loss": 0.1251,
+   "dev_top1": 0.615,
+   "dev_recall5": 0.923,
+   "dev_mrr": 0.74,
+   "dev_top1_model": 0.692,
+   "dev_n": 13
+  },
+  {
+   "epoch": 9,
+   "loss": 0.1001,
+   "dev_top1": 0.615,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.746,
+   "dev_top1_model": 0.692,
+   "dev_n": 13
+  },
+  {
+   "epoch": 10,
+   "loss": 0.0834,
+   "dev_top1": 0.692,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.784,
+   "dev_top1_model": 0.769,
+   "dev_n": 13
+  },
+  {
+   "epoch": 11,
+   "loss": 0.0755,
+   "dev_top1": 0.692,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.783,
+   "dev_top1_model": 0.769,
+   "dev_n": 13
+  },
+  {
+   "epoch": 12,
+   "loss": 0.0675,
+   "dev_top1": 0.692,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.781,
+   "dev_top1_model": 0.769,
+   "dev_n": 13
+  },
+  {
+   "epoch": 13,
+   "loss": 0.0611,
+   "dev_top1": 0.692,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.783,
+   "dev_top1_model": 0.769,
+   "dev_n": 13
+  },
+  {
+   "epoch": 14,
+   "loss": 0.056,
+   "dev_top1": 0.769,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.821,
+   "dev_top1_model": 0.846,
+   "dev_n": 13
+  },
+  {
+   "epoch": 15,
+   "loss": 0.0527,
+   "dev_top1": 0.769,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.82,
+   "dev_top1_model": 0.846,
+   "dev_n": 13
+  },
+  {
+   "epoch": 16,
+   "loss": 0.0486,
+   "dev_top1": 0.769,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.82,
+   "dev_top1_model": 0.846,
+   "dev_n": 13
+  },
+  {
+   "epoch": 17,
+   "loss": 0.0451,
+   "dev_top1": 0.769,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.819,
+   "dev_top1_model": 0.846,
+   "dev_n": 13
+  },
+  {
+   "epoch": 18,
+   "loss": 0.0424,
+   "dev_top1": 0.769,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.819,
+   "dev_top1_model": 0.846,
+   "dev_n": 13
+  },
+  {
+   "epoch": 19,
+   "loss": 0.0396,
+   "dev_top1": 0.769,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.819,
+   "dev_top1_model": 0.846,
+   "dev_n": 13
+  },
+  {
+   "epoch": 20,
+   "loss": 0.0375,
+   "dev_top1": 0.769,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.819,
+   "dev_top1_model": 0.846,
+   "dev_n": 13
+  },
+  {
+   "epoch": 21,
+   "loss": 0.0363,
+   "dev_top1": 0.769,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.819,
+   "dev_top1_model": 0.846,
+   "dev_n": 13
+  },
+  {
+   "epoch": 22,
+   "loss": 0.0339,
+   "dev_top1": 0.769,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.819,
+   "dev_top1_model": 0.846,
+   "dev_n": 13
+  },
+  {
+   "epoch": 23,
+   "loss": 0.0324,
+   "dev_top1": 0.769,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.806,
+   "dev_top1_model": 0.846,
+   "dev_n": 13
+  },
+  {
+   "epoch": 24,
+   "loss": 0.0303,
+   "dev_top1": 0.769,
+   "dev_recall5": 0.846,
+   "dev_mrr": 0.806,
+   "dev_top1_model": 0.846,
+   "dev_n": 13
+  }
+ ]
+}

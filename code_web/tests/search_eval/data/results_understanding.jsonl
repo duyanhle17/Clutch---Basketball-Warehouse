@@ -1,0 +1,6 @@
+{"method": "encoder bge-m3 +trigram", "n": 300, "type": 0.79, "model": 0.933, "brand": 0.98, "colour": 0.74, "size": 1, "max_price": 0.973, "exact": 0.547, "p50_ms": 99.0, "p95_ms": 131.8}
+{"method": "encoder bge-m3 +embed", "n": 300, "type": 0.897, "model": 0.933, "brand": 0.98, "colour": 0.763, "size": 1, "max_price": 0.973, "exact": 0.663, "p50_ms": 111.0, "p95_ms": 169.3}
+{"method": "encoder multilingual-e5-base +trigram", "n": 300, "type": 0.743, "model": 0.87, "brand": 0.98, "colour": 0.75, "size": 0.977, "max_price": 0.957, "exact": 0.463, "p50_ms": 34.7, "p95_ms": 50.7}
+{"method": "encoder multilingual-e5-base +embed", "n": 300, "type": 0.857, "model": 0.87, "brand": 0.98, "colour": 0.64, "size": 0.977, "max_price": 0.957, "exact": 0.507, "p50_ms": 36.2, "p95_ms": 99.3}
+{"method": "encoder vietnamese-bi-encoder +trigram", "n": 300, "type": 0.757, "model": 0.833, "brand": 0.98, "colour": 0.807, "size": 0.97, "max_price": 0.883, "exact": 0.46, "p50_ms": 34.2, "p95_ms": 48.4}
+{"method": "encoder vietnamese-bi-encoder +embed", "n": 300, "type": 0.827, "model": 0.833, "brand": 0.98, "colour": 0.833, "size": 0.97, "max_price": 0.883, "exact": 0.583, "p50_ms": 39.1, "p95_ms": 110.8}

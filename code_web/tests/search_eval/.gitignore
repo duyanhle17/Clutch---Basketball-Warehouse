@@ -1,0 +1,8 @@
+# Fine-tuned encoders are 0.5-2.3 GB each: too big for git. Rebuild with train_tagger.py
+# (see run_experiments.sh) or copy the folders from another machine / a model hub.
+data/models/tagger-*/
+data/models/_best-*/
+data/round1/tagger-*/
+# The small DINOv2 projection heads (data/models/dino-head-*.pt, 1.6 MB) ARE committed:
+# the web's default image encoder needs dino-head-photo.pt.
+__pycache__/

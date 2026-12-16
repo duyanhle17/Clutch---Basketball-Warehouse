@@ -1,0 +1,7 @@
+{"method": "keyword | raw", "P@5": 0.445, "R@10": 0.965, "nDCG@10": 0.864, "MRR": 0.814, "p50_ms": 0.4, "p95_ms": 0.7}
+{"method": "keyword | pipeline", "P@5": 0.31, "R@10": 0.674, "nDCG@10": 0.658, "MRR": 0.652, "p50_ms": 1.6, "p95_ms": 2.5}
+{"method": "tfidf | raw", "P@5": 0.392, "R@10": 0.912, "nDCG@10": 0.806, "MRR": 0.77, "p50_ms": 0.1, "p95_ms": 0.2}
+{"method": "tfidf | pipeline", "P@5": 0.304, "R@10": 0.646, "nDCG@10": 0.659, "MRR": 0.737, "p50_ms": 1.5, "p95_ms": 2.3}
+{"method": "embedding all-MiniLM-L6-v2 | raw", "P@5": 0.198, "R@10": 0.662, "nDCG@10": 0.512, "MRR": 0.488, "p50_ms": 5.5, "p95_ms": 7.2}
+{"method": "embedding all-MiniLM-L6-v2 | pipeline", "P@5": 0.48, "R@10": 0.958, "nDCG@10": 0.914, "MRR": 0.912, "p50_ms": 7.7, "p95_ms": 9.0}
+{"method": "hybrid all-MiniLM-L6-v2+tfidf | pipeline", "P@5": 0.486, "R@10": 0.964, "nDCG@10": 0.935, "MRR": 0.937, "p50_ms": 7.6, "p95_ms": 8.8}

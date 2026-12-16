@@ -1,0 +1,6 @@
+{"asr": "whisper-base", "prompt": "none", "labels_micro": 0.403, "n": 100, "wer": 0.61, "sentences_without_error": 0, "labels_exact": 0.06, "labels_exact_from_text": 1, "p50_ms": 662, "p95_ms": 868, "rtf": 0.207}
+{"asr": "whisper-base", "prompt": "shop", "labels_micro": 0.523, "n": 100, "wer": 0.551, "sentences_without_error": 0.03, "labels_exact": 0.18, "labels_exact_from_text": 1, "p50_ms": 646, "p95_ms": 774, "rtf": 0.201}
+{"asr": "whisper-small", "prompt": "none", "labels_micro": 0.535, "n": 100, "wer": 0.424, "sentences_without_error": 0.01, "labels_exact": 0.17, "labels_exact_from_text": 1, "p50_ms": 1693, "p95_ms": 1940, "rtf": 0.526}
+{"asr": "whisper-small", "prompt": "shop", "labels_micro": 0.674, "n": 100, "wer": 0.291, "sentences_without_error": 0.1, "labels_exact": 0.38, "labels_exact_from_text": 1, "p50_ms": 1872, "p95_ms": 2119, "rtf": 0.586}
+{"asr": "whisper-large-v3-turbo", "prompt": "none", "labels_micro": 0.667, "n": 100, "wer": 0.302, "sentences_without_error": 0.13, "labels_exact": 0.3, "labels_exact_from_text": 1, "p50_ms": 7368, "p95_ms": 7577, "rtf": 2.314}
+{"asr": "whisper-large-v3-turbo", "prompt": "shop", "labels_micro": 0.69, "n": 100, "wer": 0.348, "sentences_without_error": 0.16, "labels_exact": 0.38, "labels_exact_from_text": 1, "p50_ms": 7579, "p95_ms": 7823, "rtf": 2.385}

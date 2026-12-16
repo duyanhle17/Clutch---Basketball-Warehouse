@@ -1,0 +1,1 @@
+{"method": "encoder bge-m3 +trigram", "n": 299, "type": 0.98, "type_n": 150, "model": 0.942, "model_n": 155, "brand": 0.931, "brand_n": 72, "colour": 0.993, "colour_n": 134, "size": 1.0, "size_n": 118, "max_price": 1.0, "max_price_n": 134, "micro": 0.976, "labels": 763, "spurious": 8, "exact": 0.94, "p50_ms": 64.6, "p95_ms": 71.8}

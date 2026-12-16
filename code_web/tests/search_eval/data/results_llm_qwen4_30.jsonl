@@ -1,0 +1,1 @@
+{"method": "LLM qwen/qwen4-35b-a3b", "n": 30, "type": 0.867, "model": 1, "brand": 1, "colour": 0.9, "size": 1, "max_price": 1, "exact": 0.767, "p50_ms": 622.9, "p95_ms": 689.9}

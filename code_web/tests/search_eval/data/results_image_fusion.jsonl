@@ -1,0 +1,12 @@
+{"index": "catalogue", "method": "histogram only", "dino": "dinov2-small", "top1": 0.629, "recall5": 0.887, "top1_model": 0.661}
+{"index": "catalogue", "method": "dinov2-small only", "dino": "dinov2-small", "top1": 0.242, "recall5": 0.516, "top1_model": 0.29}
+{"index": "catalogue", "method": "fusion w=0.3", "dino": "dinov2-small", "top1": 0.661, "recall5": 0.903, "top1_model": 0.694}
+{"index": "catalogue+angle2", "method": "histogram only", "dino": "dinov2-small", "top1": 0.71, "recall5": 0.935, "top1_model": 0.742}
+{"index": "catalogue+angle2", "method": "dinov2-small only", "dino": "dinov2-small", "top1": 0.145, "recall5": 0.371, "top1_model": 0.21}
+{"index": "catalogue+angle2", "method": "fusion w=0.3", "dino": "dinov2-small", "top1": 0.726, "recall5": 0.903, "top1_model": 0.742}
+{"index": "catalogue", "method": "histogram only", "dino": "dinov2-small-ft", "top1": 0.629, "recall5": 0.887, "top1_model": 0.661}
+{"index": "catalogue", "method": "dinov2-small-ft only", "dino": "dinov2-small-ft", "top1": 0.403, "recall5": 0.677, "top1_model": 0.435}
+{"index": "catalogue", "method": "fusion w=0.5", "dino": "dinov2-small-ft", "top1": 0.742, "recall5": 0.919, "top1_model": 0.774}
+{"index": "catalogue+angle2", "method": "histogram only", "dino": "dinov2-small-ft", "top1": 0.71, "recall5": 0.935, "top1_model": 0.742}
+{"index": "catalogue+angle2", "method": "dinov2-small-ft only", "dino": "dinov2-small-ft", "top1": 0.323, "recall5": 0.565, "top1_model": 0.371}
+{"index": "catalogue+angle2", "method": "fusion w=0.5", "dino": "dinov2-small-ft", "top1": 0.677, "recall5": 0.903, "top1_model": 0.71}
