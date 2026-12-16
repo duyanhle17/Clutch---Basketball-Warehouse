@@ -11,7 +11,7 @@ Model: OpenAI Whisper, run on the shop's own server (CPU, or the GPU of a Mac wi
 The language is fixed to Vietnamese; Whisper still writes English names it hears ("lebron 19").
 
 Input: 16-bit PCM WAV (the browser records it directly, so no ffmpeg is needed), mono or stereo,
-any sample rate (resampled to 16 kHz), 0.3 to 15 seconds, at most 2 MB.
+any sample rate (resampled to 16 kHz), 0.3 to 10 seconds (NAI-03), at most 2 MB.
 """
 import io
 import os
@@ -22,7 +22,7 @@ import wave
 MODELS = {'whisper-base': 'openai/whisper-base', 'whisper-small': 'openai/whisper-small',
           'whisper-large-v3-turbo': 'openai/whisper-large-v3-turbo'}
 DEFAULT_ASR = os.environ.get('CLUTCH_ASR_MODEL', 'whisper-small')
-MAX_BYTES, MIN_SECONDS, MAX_SECONDS, RATE = 2_000_000, 0.3, 15.0, 16_000
+MAX_BYTES, MIN_SECONDS, MAX_SECONDS, RATE = 2_000_000, 0.3, 10.0, 16_000
 SILENCE_RMS = 0.006          # quieter than this on average: nothing was said
 
 

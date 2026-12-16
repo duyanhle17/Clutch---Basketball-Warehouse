@@ -37,7 +37,7 @@ async function recordWav(maxSec = 10) {
     proc.disconnect(); src.disconnect(); stream.getTracks().forEach(t => t.stop());
     const rate = ctx.sampleRate; ctx.close();
     const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0; parts.forEach(p => { all.set(p, o); o += p.length; });
-    const step = rate / 16000, n = Math.floor(all.length / step), pcm = new Int16Array(n);
+    const step = rate / 16000, n = Math.min(Math.floor(all.length / step), maxSec * 16000), pcm = new Int16Array(n);
     for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, all[Math.floor(i * step)])); pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff; }
     const buf = new DataView(new ArrayBuffer(44 + pcm.length * 2)), w = (off, s) => [...s].forEach((c, i) => buf.setUint8(off + i, c.charCodeAt(0)));
     w(0, 'RIFF'); buf.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVEfmt '); buf.setUint32(16, 16, true); buf.setUint16(20, 1, true); buf.setUint16(22, 1, true);
@@ -257,11 +257,16 @@ async function shop(params, restore) {
       <button class="tool" id="voice" type="button">🎙 VOICE</button>
       <label class="tool" tabindex="0">▧ IMAGE<input type="file" id="img" accept="image/jpeg,image/png,image/webp"></label>
       <select id="size" aria-label="Size"><option value="">ALL SIZES</option>${sizes.map(s => `<option>${s}</option>`).join('')}</select>
+      <select id="brand" aria-label="Brand"><option value="">ALL BRANDS</option></select>
+      <select id="colour" aria-label="Colour"><option value="">ALL COLOURS</option>${['Black', 'White', 'Red', 'Pink', 'Blue', 'Green', 'Yellow', 'Orange', 'Purple', 'Grey', 'Beige'].map(c => `<option value="${c.toLowerCase()}">${c.toUpperCase()}</option>`).join('')}</select>
       <select id="maxp" aria-label="Price"><option value="">ANY PRICE</option><option value="500000">UNDER 500,000</option><option value="2500000">UNDER 2,500,000</option><option value="3000000">UNDER 3,000,000</option></select>
       <label class="tool"><input type="checkbox" id="stock" style="display:inline"> IN STOCK</label>
       <select id="engine" aria-label="Search engine" title="Text search method"><option value="hybrid">AI · HYBRID</option><option value="semantic">AI · EMBEDDING</option><option value="tfidf">TF-IDF</option><option value="keyword">KEYWORD</option></select></div>
     <div id="voicebox"></div><div id="imgbox"></div><p class="status" id="st"></p><div class="grid" id="res"></div></section>`;
-  const filters = () => ({kind: kind || null, size: $('#size').value || null, max_price: $('#maxp').value || null, in_stock: $('#stock').checked});
+  const filters = () => ({kind: kind || null, brand: $('#brand').value || null, colour: $('#colour').value || null, size: $('#size').value || null, max_price: $('#maxp').value || null, in_stock: $('#stock').checked});
+  products().then(all => { const sel = $('#brand'); if (!sel) return;          // brands of the current tab (FR-03)
+    [...new Set(all.filter(p => !kind || p.kind === kind).map(p => p.brand))].sort().forEach(b => sel.add(new Option(b, b)));
+    if (restore && restore.brand) { sel.value = restore.brand; } });
   const statusText = {OK: '', EMPTY: 'No matching products. Try another keyword or filter.', LOW_RELEVANCE: 'Low relevance: the results below are only similar products.', NEEDS_TEXT: 'Could not process this input, please search by text.'};
   function show(r, label) {
     r.items.forEach(i => { i.showScore = r.mode === 'image'; });
@@ -281,7 +286,7 @@ async function shop(params, restore) {
   }
   let last = {mode: 'keyword', query: ''};
   const remember = vector => saveEntry({shop: {mode: last.mode, query: last.query, vector: vector && vector.length < 400000 ? vector : null,
-    size: $('#size').value, maxp: $('#maxp').value, stock: $('#stock').checked}});
+    size: $('#size').value, maxp: $('#maxp').value, stock: $('#stock').checked, brand: $('#brand').value, colour: $('#colour').value}});
   async function runText(mode = 'keyword', query = $('#q').value) {
     last = {mode, query}; remember(null);
     try { show(await api('/search', {method: 'POST', body: {query, mode, filters: filters(), method: $('#engine').value}}), mode === 'voice' ? `voice “${esc(query)}”` : query ? `keyword “${esc(query)}”` : 'all'); }
@@ -295,7 +300,7 @@ async function shop(params, restore) {
   }
   $('#sf').onsubmit = e => { e.preventDefault(); $('#imgbox').innerHTML = ''; lastVector = null; runText(); };
   let timer; $('#q').oninput = () => { clearTimeout(timer); timer = setTimeout(() => { lastVector = null; runText(); }, 250); };
-  ['#size', '#maxp', '#stock', '#engine'].forEach(s => $(s).onchange = () => lastVector ? runImage() : runText(last.mode, last.query));
+  ['#size', '#maxp', '#stock', '#engine', '#brand', '#colour'].forEach(s => $(s).onchange = () => lastVector ? runImage() : runText(last.mode, last.query));
   // voice: record -> server speech model -> editable transcript -> confirmed text search (UC-05.2)
   $('#voice').onclick = async () => {
     const box = $('#voicebox');
@@ -327,7 +332,7 @@ async function shop(params, restore) {
     $('#q').value = ''; runImage();
   };
   if (restore) {                                   // coming back: same keyword, filters and results as before
-    $('#size').value = restore.size || ''; $('#maxp').value = restore.maxp || ''; $('#stock').checked = !!restore.stock;
+    $('#size').value = restore.size || ''; $('#maxp').value = restore.maxp || ''; $('#stock').checked = !!restore.stock; $('#colour').value = restore.colour || '';
     if (restore.vector) {
       lastVector = restore.vector;
       $('#imgbox').innerHTML = '<div class="query-image"><span>Showing the results of your earlier photo search. Upload a photo again to change it.</span></div>';
@@ -425,7 +430,7 @@ async function track(params, restore) {
       The order code looks like <strong>CL-8F26B3</strong>. You will see what you bought, the price of each item, the total and the delivery details.</div></div></section>`;
   async function lookUp(code, phone) {
     try {
-      const o = await api(`/orders/track?code=${encodeURIComponent(code)}&phone=${encodeURIComponent(phone)}`);
+      const o = await api('/orders/track', {method: 'POST', body: {code, phone}});   // never in the URL (UC-09)
       $('#tr').innerHTML = orderHtml(o); saveEntry({track: {code, phone}});
     } catch (err) { $('#tr').innerHTML = `<div class="note warn">${esc(err.message)}</div>`; }
   }
@@ -519,7 +524,7 @@ async function staff() {
   const [list, hist] = await Promise.all([api('/staff/products'), api('/staff/history')]);
   const idx = await api('/staff/index/images');
   view.innerHTML = `<section class="wide staff-page"><span class="eyebrow">CLUTCH BACK OFFICE · ${esc(state.user.name)}</span><h1 class="big">Manage <em>products</em></h1>
-    <div style="display:flex;gap:10px;margin:18px 0 30px;flex-wrap:wrap"><button class="mini" id="reindex">REBUILD IMAGE INDEX · ${esc(idx.model_version)} (${idx.indexed}/${idx.images.length})</button><button class="mini" id="lo">LOG OUT</button></div>
+    <div style="display:flex;gap:10px;margin:18px 0 30px;flex-wrap:wrap"><button class="mini" id="reindex">REBUILD IMAGE INDEX · ${esc(idx.model_version)} (${idx.indexed}/${idx.images.length})</button><button class="mini" id="restore">RESTORE PREVIOUS INDEX</button><button class="mini" id="lo">LOG OUT</button></div>
     <div class="staff-grid"><div>${list.map(p => `<details class="note" ${p.id === +sessionStorage.getItem('open') ? 'open' : ''} data-p="${p.id}"><summary><b>${esc(p.code)}</b> · <b>${esc(p.name)}</b> · ${KIND[p.kind]} · ${esc(p.status)}</summary>
       <form class="desc" data-id="${p.id}" data-upd="${esc(p.updated_at || '')}"><label class="field"><span>DESCRIPTION (UC-13)</span><textarea name="d" rows="3">${esc(p.description)}</textarea></label><button class="mini">SAVE DESCRIPTION</button></form>
       <table class="table" style="margin-top:16px"><tr><th>SKU</th><th>COLOUR / SIZE</th><th>PRICE (UC-15)</th><th>QUANTITY (UC-14)</th></tr>
@@ -540,6 +545,10 @@ async function staff() {
       toast(`Built index ${r.index_version} with ${r.model_version}: ${r.indexed} photos in ${r.seconds} s.`); staff();
     } catch (e) { toast(e.message); $('#reindex').disabled = false; }
   };
+  $('#restore').onclick = async () => {
+    try { const r = await api('/staff/index/restore', {method: 'POST', body: {}}); toast(`Restored index ${r.index_version}: ${r.restored} photos.`); staff(); }
+    catch (e) { toast(e.message); }
+  };
 }
 
 /* ---------------- compare tray + shoe advisor (extra feature, outside the 18 use cases) ---------------- */
@@ -553,11 +562,13 @@ const ADV_EXAMPLES = ['Mình chơi hậu vệ, hay đột phá, sân ngoài tr�
 const cmpIds = () => { try { return JSON.parse(localStorage.getItem(CMP_KEY) || '[]').filter(Number.isInteger).slice(0, CMP_MAX); } catch (_) { return []; } };
 const advLog = () => { try { return JSON.parse(sessionStorage.getItem(ADV_KEY) || '[]'); } catch (_) { return []; } };
 const cmpLabel = on => on ? '✓ COMPARING' : '+ COMPARE';
-const cmpBtn = (id, cls = '') => { const on = cmpIds().includes(id); return `<button type="button" class="cmp ${cls} ${on ? 'on' : ''}" data-cmp="${id}" aria-pressed="${on}">${cmpLabel(on)}</button>`; };
+const cmpText = (b, on) => b.classList.contains('on-card') ? (on ? '✓' : '+') : cmpLabel(on);
+const cmpBtn = (id, cls = '') => { const on = cmpIds().includes(id), icon = cls.includes('on-card');
+  return `<button type="button" class="cmp ${cls} ${on ? 'on' : ''}" data-cmp="${id}" aria-pressed="${on}"${icon ? ` aria-label="Compare" title="${on ? 'Remove from compare' : 'Add to compare'}"` : ''}>${icon ? (on ? '✓' : '+') : cmpLabel(on)}</button>`; };
 function setCmp(ids) {
   ids = [...new Set(ids)].slice(0, CMP_MAX);
   localStorage.setItem(CMP_KEY, JSON.stringify(ids));
-  $$('[data-cmp]').forEach(b => { const on = ids.includes(+b.dataset.cmp); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.textContent = cmpLabel(on); });
+  $$('[data-cmp]').forEach(b => { const on = ids.includes(+b.dataset.cmp); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.textContent = cmpText(b, on); if (b.title) b.title = on ? 'Remove from compare' : 'Add to compare'; });
   renderTray();
   if ($('#compare')) {
     try { history.replaceState(history.state, '', '#/compare' + (ids.length ? '?ids=' + ids.join(',') : '')); } catch (_) {}
@@ -573,6 +584,7 @@ function toggleCmp(id) {
 function renderTray() {
   const ids = cmpIds(), t = $('#cmp-tray');
   t.hidden = !ids.length || location.hash.startsWith('#/compare');
+  document.body.classList.toggle('has-tray', !t.hidden);
   t.innerHTML = ids.length ? `<span class="cmp-count"><b>${ids.length}</b> / ${CMP_MAX} shoes to compare</span>
     <a class="btn dark" href="#/compare?ids=${ids.join(',')}">COMPARE NOW <span>↗</span></a><button type="button" class="cmp-clear">CLEAR</button>` : '';
 }
@@ -583,31 +595,56 @@ document.addEventListener('click', e => {
 });
 
 const pricePair = d => d.price_min === d.price_max ? vnd(d.price_min) : `${vnd(d.price_min)} – ${vnd(d.price_max)}`;
-function pickHtml(p, n, c) {
+// text shown letter by letter (like ChatGPT / Claude) for the newest answer; older ones render at once
+const typed = (tag, cls, text, anim) => anim ? `<${tag} class="${cls}" data-type="${esc(text)}"></${tag}>` : `<${tag} class="${cls}">${esc(text)}</${tag}>`;
+const rv = anim => anim ? ' rv' : '';
+const modelName = m => { const x = String(m || '').split('/').pop(); return x.replace(/^qwen4/i, 'Qwen4').replace(/^glm/i, 'GLM').replace(/-a3b$/i, '-A3B').replace(/-(\d+)b/i, '-$1B'); };
+let typeRun = 0;
+async function typeOut(root, box) {
+  const run = ++typeRun, still = () => run === typeRun && document.body.contains(root);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const follow = () => { if (box.scrollHeight - box.scrollTop - box.clientHeight < 160) box.scrollTop = box.scrollHeight; };
+  for (const el of $$('[data-type], .rv', root)) {
+    if (!still()) return;
+    if (!el.dataset.type) { el.classList.add('in'); follow(); await new Promise(r => setTimeout(r, reduce ? 0 : 140)); continue; }
+    const text = el.dataset.type; el.removeAttribute('data-type');
+    if (reduce) { el.textContent = text; continue; }
+    el.classList.add('caret');
+    for (let i = 0; i <= text.length && still(); i += 2) {
+      el.textContent = text.slice(0, i); follow();
+      await new Promise(r => setTimeout(r, 16));
+    }
+    el.textContent = text; el.classList.remove('caret');
+  }
+  $$('[data-type]', root).forEach(el => { el.textContent = el.dataset.type; el.removeAttribute('data-type'); });   // stopped early
+  $$('.rv', root).forEach(el => el.classList.add('in'));
+}
+function pickHtml(p, n, c, anim) {
   const cw = c.colourways.find(w => w.color === c.colour) || c.colourways[0] || {};
   const img = cw.image || c.images[0] || '';
-  return `<li class="pick"><a class="pick-img" href="#/product/${c.id}${cw.color ? '?c=' + encodeURIComponent(cw.color) : ''}"><img class="${imgClass(img)}" src="${esc(img)}" alt=""><span class="pick-n">${n + 1}</span></a>
+  return `<li class="pick${rv(anim)}"><a class="pick-img" href="#/product/${c.id}${cw.color ? '?c=' + encodeURIComponent(cw.color) : ''}"><img class="${imgClass(img)}" src="${esc(img)}" alt=""><span class="pick-n">${n + 1}</span></a>
     <div class="pick-body"><div class="pick-top"><h3><a href="#/product/${c.id}">${esc(c.name)}</a></h3><span class="pick-price">${pricePair(c)}</span></div>
     <div class="pick-meta">${esc(c.brand)} · ${CUT_L[c.cut]} cut · ${esc(c.cushioning)} · ${COURT_L[c.court_type]}${c.strict ? '' : ` · <span class="miss">misses ${c.missed.map(m => NEED_L[m] || m).join(', ') || 'a condition'}</span>`}</div>
-    <p>${esc(p.reason)}</p><div class="pick-actions"><a class="pick-link" href="#/product/${c.id}">DETAILS →</a>${cmpBtn(c.id)}</div></div></li>`;
+    ${typed('p', 'reason', p.reason, anim)}<div class="pick-actions"><a class="pick-link" href="#/product/${c.id}">DETAILS →</a>${cmpBtn(c.id)}</div></div></li>`;
 }
-function turnHtml(t) {
+function turnHtml(t, anim = false) {
   const r = t.r, by = Object.fromEntries(r.candidates.map(c => [c.id, c]));
   const chips = [...Object.entries(r.understood).filter(([k]) => k !== 'kind').map(([k, v]) => `${k.replace('_', ' ')}: ${Array.isArray(v) ? v.join(', ') : (/price/.test(k) ? vnd(v) : v)}`),
     ...(r.target_price ? [`around ${vnd(r.target_price)}`] : []), ...r.needs.map(n => n.name)];
   const picks = r.picks.filter(p => by[p.id]);
   const others = r.candidates.filter(c => !picks.some(p => p.id === c.id));
-  const src = r.source === 'llm' ? `AI · ${esc(r.model.split('/').pop())}` : `Rule-based${r.llm_note ? ' · ' + esc(r.llm_note) : ''}`;
+  const src = r.source === 'llm' ? `AI · ${esc(modelName(r.model))} (NVIDIA NIM)` : `Rule-based${r.llm_note ? ' · ' + esc(r.llm_note) : ''}`;
   return `<div class="msg you"><div class="bubble">${esc(t.need)}</div></div>
-    <div class="msg bot"><span class="avatar" aria-hidden="true">C</span><div class="bubble">
+    <div class="msg bot${anim ? ' fresh' : ''}"><span class="avatar" aria-hidden="true">C</span><div class="bubble">
       <div class="adv-chips">${chips.length ? `<span>Understood</span>${chips.map(c => `<b>${esc(c)}</b>`).join('')}` : '<span>No condition found, so I looked at the whole range.</span>'}</div>
       ${r.relaxed ? '<p class="adv-warn">No shoe matches every condition, so these are the closest ones.</p>' : ''}
-      <p class="adv-summary">${esc(r.summary)}</p>
-      <ol class="picks">${picks.map((p, n) => pickHtml(p, n, by[p.id])).join('')}</ol>
-      ${others.length ? `<div class="adv-others"><span>Also considered</span>${others.map(c => `<a href="#/product/${c.id}">${esc(c.name)} <i>${vnd(c.price_min)}</i></a>`).join('')}</div>` : ''}
-      <div class="adv-foot"><button type="button" class="btn dark" data-cmp-set="${picks.map(p => p.id).join(',')}">COMPARE THESE ${picks.length} <span>↓</span></button><span class="took">${src} · ${r.candidates.length} candidates · ${(r.took_ms / 1000).toFixed(1)} s</span></div>
+      ${typed('p', 'adv-summary', r.summary, anim)}
+      <ol class="picks">${picks.map((p, n) => pickHtml(p, n, by[p.id], anim)).join('')}</ol>
+      ${others.length ? `<div class="adv-others${rv(anim)}"><span>Also considered</span>${others.map(c => `<a href="#/product/${c.id}">${esc(c.name)} <i>${vnd(c.price_min)}</i></a>`).join('')}</div>` : ''}
+      <div class="adv-foot${rv(anim)}"><button type="button" class="btn dark" data-cmp-set="${picks.map(p => p.id).join(',')}">COMPARE THESE ${picks.length} <span>↓</span></button><span class="took">${src} · ${r.candidates.length} candidates · ${(r.took_ms / 1000).toFixed(1)} s</span></div>
     </div></div>`;
 }
+const DEFAULT_LLM = 'qwen/qwen4-35b-a3b';
 const ADV_HELLO = `<div class="msg bot"><span class="avatar" aria-hidden="true">C</span><div class="bubble"><p class="adv-summary">Hi! Tell me how you play: your position, the court, what matters to you and your budget. I will pick shoes from our range and explain why.</p>
   <p class="hello-sub">Chào bạn! Cứ nói vị trí, sân hay chơi, ngân sách… mình sẽ gợi ý giày phù hợp. Bạn có thể hỏi tiếp, mình nhớ các câu trước.</p></div></div>`;
 async function comparePage(params) {
@@ -615,14 +652,16 @@ async function comparePage(params) {
   view.innerHTML = `<section class="advisor"><div class="adv-intro"><span class="eyebrow">SHOE ADVISOR · COMPARE</span><h1 class="big">Find your <em>pair</em></h1>
       <p class="lead">Chat with the advisor about how you play. The search model reads your conditions, we pick the closest shoes in our range, and the AI explains which ones fit you, using only our product facts.</p>
       <div class="adv-steps"><span><b>1</b>Your need</span><span><b>2</b>Labels from the search model</span><span><b>3</b>Top shoes</span><span><b>4</b>AI picks + compare</span></div></div>
-    <div class="chat"><div class="chat-head"><span class="avatar" aria-hidden="true">C</span><div><b>Clutch Advisor</b><span class="online">Online · answers in about 2 s</span></div><button type="button" class="chat-new" id="adv-reset">NEW CHAT</button></div>
+    <div class="chat"><div class="chat-head"><span class="avatar" aria-hidden="true">C</span><div><b>Clutch Advisor</b><span class="online" id="adv-model">Online</span></div><button type="button" class="chat-new" id="adv-reset">NEW CHAT</button></div>
       <div class="chat-body" id="adv-log" aria-live="polite"></div>
       <div class="chat-quick" id="adv-quick">${ADV_EXAMPLES.map(x => `<button type="button" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <form id="adv-form" class="chat-input"><textarea name="need" rows="1" maxlength="300" required aria-label="Your message" placeholder="Nhập nhu cầu… vd: tôi đánh C, khá cao, chân size 42"></textarea>
         <button class="chat-send" id="adv-ask" aria-label="Send">➤</button></form></div></section>
     <section class="compare" id="compare"></section>`;
   const log = advLog(), box = $('#adv-log'), form = $('#adv-form'), ta = form.need;
-  const draw = () => { box.innerHTML = ADV_HELLO + log.map(turnHtml).join(''); $('#adv-quick').hidden = log.length > 0; };
+  const draw = (animLast = false) => { typeRun++; box.innerHTML = ADV_HELLO + log.map((t, i) => turnHtml(t, animLast && i === log.length - 1)).join(''); $('#adv-quick').hidden = log.length > 0; };
+  const showModel = (m, fallback) => { const el = $('#adv-model'); if (el) el.textContent = m ? `Online · AI: ${modelName(m)} on NVIDIA NIM${fallback ? ' (fallback)' : ''}` : 'Online · rule-based answers (no AI key)'; };
+  api('/advise/status').then(st => showModel(st.model)).catch(() => {});
   const toBottom = (smooth = true) => box.scrollTo({top: box.scrollHeight, behavior: smooth ? 'smooth' : 'auto'});
   const fit = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; };
   draw(); toBottom(false);
@@ -637,9 +676,14 @@ async function comparePage(params) {
       log.push({need, r}); while (log.length > 8) log.shift(); added = true;
       sessionStorage.setItem(ADV_KEY, JSON.stringify(log));
     } catch (err) { toast(err.message); ta.value = need; fit(); }
-    draw(); $('#adv-ask').disabled = false; ta.focus();
-    const msgs = $$('.msg.you', box), last = msgs[msgs.length - 1];       // show the new answer from its top
-    if (added && last) box.scrollTo({top: last.offsetTop - 12, behavior: 'smooth'}); else toBottom();
+    draw(added); $('#adv-ask').disabled = false; ta.focus();
+    const msgs = $$('.msg.you', box), last = msgs[msgs.length - 1];
+    if (added && last) {
+      box.scrollTo({top: last.offsetTop - 12, behavior: 'smooth'});
+      const r = log[log.length - 1].r;
+      if (r.source === 'llm') showModel(r.model, r.model !== DEFAULT_LLM); else showModel(null);
+      typeOut($('.msg.bot.fresh', box), box);
+    } else toBottom();
   }
   form.onsubmit = e => { e.preventDefault(); const need = ta.value.trim(); if (need) ask(need); };
   ta.oninput = fit;
@@ -669,9 +713,11 @@ function chooseIn(col, id) {
 }
 async function compareTable() {
   const box = $('#compare'); if (!box) return;
-  let ids = cmpIds();
-  if (ids.length > cmpSlots) cmpSlots = ids.length;
   const shoes = (await products()).filter(p => p.kind === 'SHOE');
+  const known = new Set(shoes.map(p => p.id));
+  let ids = cmpIds();
+  if (ids.some(i => !known.has(i))) { ids = ids.filter(i => known.has(i)); localStorage.setItem(CMP_KEY, JSON.stringify(ids)); renderTray(); }   // ids from an older catalogue
+  if (ids.length > cmpSlots) cmpSlots = ids.length;
   let items = [], fields = [];
   if (ids.length) {
     try { const r = await api('/compare?ids=' + ids.join(',')); items = r.items; fields = r.fields; }
@@ -683,8 +729,8 @@ async function compareTable() {
   const headCell = (d, i) => d ? `<div class="cmp-col">${picker(d, i)}<a href="#/product/${d.id}" class="cmp-img"><img class="${imgClass(d.images[0] || '')}" src="${esc(d.images[0] || '')}" alt=""></a>
       <a href="#/product/${d.id}" class="cmp-name">${esc(d.name)}</a><div class="cmp-col-actions"><button type="button" class="card-btn dark" data-quick="${d.id}">QUICK VIEW</button><button type="button" class="cmp-x" data-col-x="${i}" aria-label="Remove ${esc(d.name)}">✕</button></div></div>`
     : `<div class="cmp-col empty">${picker(null, i)}<div class="cmp-img cmp-blank"><span>+</span>Choose a shoe for column ${i + 1}</div></div>`;
-  const rows = [['Price', pricePair], ['Brand', d => d.brand], ['Cut', d => CUT_L[d.cut] || '—'], ['Cushioning', d => d.cushioning || '—'],
-    ['Court', d => COURT_L[d.court_type] || '—'], ['Signature line', d => d.signature || '—'], ['EU sizes in stock', d => d.sizes_in_stock.join(', ') || 'Sold out'],
+  const rows = [['Price', pricePair], ['Brand', d => d.brand], ['Cut *', d => CUT_L[d.cut] || '—'], ['Cushioning *', d => d.cushioning || '—'],
+    ['Court *', d => COURT_L[d.court_type] || '—'], ['Signature line', d => d.signature || '—'], ['EU sizes in stock', d => d.sizes_in_stock.join(', ') || 'Sold out'],
     ['Colourways', d => `${d.colors.length} · ${d.colors.join(', ')}`]];
   const notes = fields.map(f => [f.label, d => d.store_notes[f.key] || '—']);
   const anyNotes = items.some(d => Object.keys(d.store_notes).length);
@@ -695,6 +741,7 @@ async function compareTable() {
     <div class="cmp-tools"><label class="cmp-only"><input type="checkbox" id="cmp-diff" ${cmpOnlyDiff ? 'checked' : ''} ${items.length > 1 ? '' : 'disabled'}> Show only the differences</label><span class="cmp-key"><i></i> differs between the shoes</span></div>
     <div class="cmp-scroll"><table class="cmp-table ${cmpOnlyDiff ? 'only-diff' : ''}" style="--n:${cmpSlots}"><thead><tr><th></th>${cols.map((d, i) => `<th scope="col">${headCell(d, i)}</th>`).join('')}</tr></thead>
       ${items.length ? `<tbody>${rows.map(x => row(x)).join('')}${anyNotes ? `<tr class="group"><th colspan="${cmpSlots + 1}">FROM THE STORE REVIEW <span>Short notes taken from each product page (Vietnamese), "—" when the page has no review</span></th></tr>${notes.map(x => row(x, true)).join('')}` : ''}</tbody>` : ''}</table></div>
+    ${items.length ? '<p class="cmp-src">* Estimated from the model line, not read from the store page; check the product page before buying.</p>' : ''}
     ${!items.length ? '<p class="cmp-hint">Choose a shoe in each column, ask the advisor and press <b>COMPARE THESE</b>, or press <b>+ COMPARE</b> on any shoe.</p>' : ''}
     ${anyNotes ? `<p class="cmp-src">Sources: ${items.filter(d => d.source).map(d => `<a href="${esc(d.source)}" target="_blank" rel="noopener">${esc(d.name)}</a>`).join(' · ')}</p>` : ''}`;
   $$('select[data-col]', box).forEach(s => s.onchange = () => chooseIn(+s.dataset.col, s.value ? +s.value : null));

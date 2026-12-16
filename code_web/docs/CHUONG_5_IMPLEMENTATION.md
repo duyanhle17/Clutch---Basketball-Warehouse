@@ -84,13 +84,13 @@ Qwen4 được chọn thay GLM vì nhanh hơn: trên tập test_novel, Qwen4 có
 
 ## 5.8. Kiểm chứng
 
-Tệp `tests/check_http.py` chạy máy chủ trên một cơ sở dữ liệu tạm (không đụng `clutch.sqlite3`) và gọi các API qua HTTP. Kiểm thử dùng bộ mẫu nhỏ (`CLUTCH_SEED=sample`), bộ phân tích theo luật và bộ mã hóa ảnh histogram, để chạy nhanh và cho kết quả cố định. Lần chạy ngày 16/12/2026 trên máy phát triển đạt 40/40 kiểm tra, gồm:
+Tệp `tests/check_http.py` chạy máy chủ trên một cơ sở dữ liệu tạm (không đụng `clutch.sqlite3`) và gọi các API qua HTTP. Kiểm thử dùng bộ mẫu nhỏ (`CLUTCH_SEED=sample`), bộ phân tích theo luật và bộ mã hóa ảnh histogram, để chạy nhanh và cho kết quả cố định. Lần chạy ngày 16/12/2026 trên máy phát triển đạt 46/46 kiểm tra, gồm:
 
 - 16 bảng của Chương 4 tồn tại; mỗi sản phẩm có đúng một dòng ở bảng con; danh mục có 10 giày và 5 phụ kiện; `get_specification()` khác nhau theo lớp con.
-- Tìm chữ không phân biệt dấu; lọc loại là bộ lọc cứng; không khớp trả `EMPTY`; bản ghi im lặng và tệp không phải WAV bị từ chối; tìm ảnh khi chưa có chỉ mục trả `NEEDS_TEXT`; tệp không phải ảnh bị từ chối trước khi chạy mô hình; sau khi dựng chỉ mục, tìm ảnh trả đúng sản phẩm gần nhất.
+- Tìm chữ không phân biệt dấu; lọc loại là bộ lọc cứng; không khớp trả `EMPTY`; bản ghi im lặng và tệp không phải WAV bị từ chối; tìm ảnh khi chưa có chỉ mục trả `NEEDS_TEXT`; tệp không phải ảnh bị từ chối trước khi chạy mô hình; sau khi dựng chỉ mục, tìm ảnh trả đúng sản phẩm gần nhất; dựng lại thì chỉ mục cũ được lưu, và Staff khôi phục được chỉ mục trước (AIR-06). Lọc hãng là bộ lọc cứng, kể cả khi tìm theo nhãn. Mỗi lượt tìm ghi một dòng log kỹ thuật không chứa câu hỏi (FAI-08).
 - Cùng SKU gộp một dòng giỏ; giày và phụ kiện chung giỏ; giỏ không giữ hàng và không vượt tồn.
 - Tổng sai bị từ chối; đơn được ghi; gửi lại cùng `request_id` trả đơn cũ; tồn giảm đúng một lần; có `inventory_movement`; dòng đã đặt rời khỏi giỏ.
-- Tra cứu đúng mã và số điện thoại; sai số điện thoại không lộ thông tin.
+- Tra cứu bằng `POST` (mã và số điện thoại nằm trong thân yêu cầu, không ở URL); sai số điện thoại không lộ thông tin; quá 5 lần tra sai trong 10 phút bị từ chối (429).
 - Khách không dùng được API Staff và không đăng nhập được cổng Staff; giá không dương bị từ chối; version cũ bị phát hiện; đơn cũ giữ giá đã khóa sau khi đổi giá; số lượng không xuống dưới 0; lịch sử có giá, mô tả và biến động kho.
 - Bốn yêu cầu đặt cạnh tranh khi còn một đôi: một yêu cầu thành công, ba bị từ chối, tồn còn lại bằng 0.
 - Tư vấn (LLM tắt bằng `CLUTCH_LLM=0`) chỉ gợi ý giày nằm trong danh sách ứng viên; so sánh trả đúng các giày đã chọn và từ chối quá 4 sản phẩm.

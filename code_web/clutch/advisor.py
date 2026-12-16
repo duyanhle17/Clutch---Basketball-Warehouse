@@ -146,6 +146,14 @@ class AdvisorService:
         self.specs = specs or SpecStore()
         self.cache = {}
 
+    def status(self):
+        """Which LLM the advisor will try first (shown in the chat header)."""
+        load_env()
+        on = bool(os.environ.get('NVIDIA_API_KEY')) and os.environ.get('CLUTCH_LLM', '1') != '0'
+        models = [m for m in [os.environ.get('CLUTCH_LLM_MODEL')] if m] or list(DEFAULT_MODELS)
+        return {'llm': on, 'model': models[0] if on else None, 'fallback': models[1:] if on else [],
+                'provider': 'NVIDIA NIM' if on else None}
+
     # ------------------------------------------------------------ compare
     def compare(self, ids):
         if not 1 <= len(ids) <= 4:
@@ -289,7 +297,8 @@ class AdvisorService:
     SYSTEM = ("You are the basketball shoe advisor of the Clutch store. You get the customer's need and a list of "
               "candidate shoes with facts. Choose the 1 to 3 candidates that suit the need best, best first. Use only "
               "the facts given: never invent technologies, prices, weights or specs, and never recommend a shoe that "
-              "is not in the list. Cushioning is not grip: claim traction, weight or durability only when a store note "
+              "is not in the list. Cut, cushioning and court are estimated from the model line, so say 'likely' rather than "
+              "stating them as certain. Cushioning is not grip: claim traction, weight or durability only when a store note "
               "says so. Talk about sizing (true to size, half a size up) only when a store fit note says so; otherwise just "
               "say whether the asked size is in stock. If a candidate misses part of the need (budget, court), say so. Reply in the "
               "customer's language (Vietnamese if they write Vietnamese). Output exactly one JSON object: "

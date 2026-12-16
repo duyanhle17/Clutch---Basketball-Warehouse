@@ -276,5 +276,9 @@ class EmbeddingRepository:
                   'index_version = excluded.index_version, indexed_at = excluded.indexed_at',
                   (image_id, json.dumps(vector), model_version, index_version, now))
 
+    def rows(self, c, model_version):
+        return [dict(r) for r in c.execute('SELECT image_id, vector_json, index_version, indexed_at FROM image_embedding '
+                                           'WHERE model_version = ?', (model_version,))]
+
     def count(self, c, model_version):
         return c.execute('SELECT COUNT(*) FROM image_embedding WHERE model_version = ?', (model_version,)).fetchone()[0]

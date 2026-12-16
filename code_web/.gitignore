@@ -7,3 +7,6 @@ data/text_index/
 .env
 clutch.sqlite3.bak
 data/giaybongro_details.json
+data/index_backup/
+data/logs/
+clutch.sqlite3.bak*

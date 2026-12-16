@@ -5,11 +5,11 @@ REST/JSON API (all under /api):
   POST /search {query, mode, filters, method?}  GET /search/status      POST /search/image {image: base64 JPEG/PNG/WebP, filters}
   POST /search/voice {audio: base64 16-bit WAV} -> transcript to confirm (UC-05.2)
   GET  /cart   POST /cart/items {sku_id, quantity}   PUT /cart/items {sku_id, quantity}
-  POST /orders {request_id, delivery, accepted_total}  GET /orders/track?code=&phone=   GET /orders/mine
+  POST /orders {request_id, delivery, accepted_total}  POST /orders/track {code, phone}   GET /orders/mine
   POST /auth/register  POST /auth/login  POST /auth/staff-login  POST /auth/logout  GET /auth/me
   Staff: GET /staff/products  GET /staff/history  PATCH /staff/products/<id>/description
          PATCH /staff/skus/<id>/price  PATCH /staff/skus/<id>/quantity
-         GET /staff/index/images  POST /staff/index
+         GET /staff/index/images  POST /staff/index  POST /staff/index/restore
   Extra (outside the 18 UCs): POST /advise {need}   GET /compare?ids=1,2,3
 """
 import base64
@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .advisor import AdvisorService
+from . import techlog
 from .model import DomainError
 from .text_search import TextSearchEngine
 from .service import (AuthService, CartService, CatalogInventoryService, CatalogService, IndexService,
@@ -35,6 +36,8 @@ STATIC = Path(__file__).resolve().parent.parent / 'static'
 SESSION_IDLE = 30 * 60
 MAX_BODY = 64_000
 MAX_IMAGE_BODY = 7_200_000      # a 5 MB photo in base64
+TRACK_LIMIT, TRACK_WINDOW = 5, 10 * 60   # UC-09 A4: at most 5 failed lookups per client in 10 minutes
+LOGGED = ('/api/search', '/api/search/voice', '/api/search/image', '/api/advise')
 
 
 class App:
@@ -48,6 +51,13 @@ class App:
         self.staff, self.index = CatalogInventoryService(db), IndexService(db)
         self.advisor = AdvisorService(db, self.search)
         self.sessions = {}
+        self.track_fails = {}               # client address -> times of failed order lookups
+
+    def track_allowed(self, who):
+        now = time.time()
+        fails = [t for t in self.track_fails.get(who, []) if now - t < TRACK_WINDOW]
+        self.track_fails[who] = fails
+        return len(fails) < TRACK_LIMIT
 
     def new_session(self, user):
         token = secrets.token_urlsafe(32)
@@ -99,6 +109,10 @@ def make_handler(app):
         ctx = body.get('context')
         return app.advisor.advise(body.get('need'), context=ctx if isinstance(ctx, list) else None)
 
+    @route('GET', '/api/advise/status')
+    def advise_status(h, q, body):
+        return app.advisor.status()
+
     @route('GET', '/api/compare')
     def compare(h, q, body):
         try:
@@ -148,9 +162,18 @@ def make_handler(app):
         return app.orders.place_order(h.cart_ref, h.customer_id, body.get('request_id'), body.get('delivery'),
                                       body.get('accepted_total'))
 
-    @route('GET', '/api/orders/track')
+    @route('POST', '/api/orders/track')
     def track(h, q, body):
-        return app.orders.track(q.get('code', ''), q.get('phone', ''))
+        # code and phone come in the body, never in the URL (UC-09); repeated wrong lookups are limited (A4)
+        who = h.client_address[0]
+        if not app.track_allowed(who):
+            raise DomainError('TOO_MANY_ATTEMPTS', 'Too many lookups. Please wait a few minutes and try again.', 429)
+        try:
+            return app.orders.track(str(body.get('code') or ''), str(body.get('phone') or ''))
+        except DomainError as e:
+            if e.code == 'NOT_FOUND':
+                app.track_fails.setdefault(who, []).append(time.time())
+            raise
 
     @route('GET', '/api/orders/mine')
     def my_orders(h, q, body):
@@ -224,6 +247,11 @@ def make_handler(app):
         need_staff(h)
         return app.index.rebuild()
 
+    @route('POST', '/api/staff/index/restore')
+    def index_restore(h, q, body):
+        need_staff(h)
+        return app.index.restore()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = 'Clutch/2.0'
 
@@ -249,6 +277,10 @@ def make_handler(app):
                 self.set_cookie('cart', self.cart_ref)
 
         def _send(self, status, payload):
+            self._status, self._code = status, (payload.get('code') if status >= 400 and isinstance(payload, dict) else None)
+            if isinstance(payload, dict) and status == 200:
+                self._versions = {k: payload.get(k) for k in ('model_version', 'index_version', 'label_reader', 'engine', 'source', 'model')
+                                  if isinstance(payload.get(k), str)}
             data = json.dumps(payload, ensure_ascii=False).encode()
             self.send_response(status)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -278,6 +310,15 @@ def make_handler(app):
                     return self.send_error(405)
                 return self._static(url.path)
             self._prepare()
+            t0, self._versions = time.perf_counter(), {}
+            try:
+                return self._handle(method, url)
+            finally:
+                if url.path in LOGGED:
+                    techlog.write(url.path, getattr(self, '_status', 0), (time.perf_counter() - t0) * 1000,
+                                  getattr(self, '_code', None), **self._versions)
+
+        def _handle(self, method, url):
             try:
                 body = {}
                 if method in ('POST', 'PUT', 'PATCH'):

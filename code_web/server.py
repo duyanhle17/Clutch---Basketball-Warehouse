@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Clutch prototype entry point (Python 3.9+, standard library only).
+"""Clutch prototype entry point (Python 3.9+). The shop, cart, orders and Staff pages use the standard
+library only; AI search needs requirements.txt and the advisor's LLM needs NVIDIA_API_KEY in .env.local.
 
 Layers: clutch/controller.py (routes) -> clutch/service.py -> clutch/repository.py -> clutch/db.py
 (SQLite with the 16 tables of Chapter 4). Entities live in clutch/model.py.

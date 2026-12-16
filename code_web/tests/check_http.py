@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server  # noqa: E402
 from clutch.controller import make_handler  # noqa: E402
 from clutch.db import TABLES  # noqa: E402
+from clutch import service as service_mod, techlog  # noqa: E402
 
 checks = []
 
@@ -37,6 +38,8 @@ def ok(cond, name):
 
 with tempfile.TemporaryDirectory() as tmp:
     db_path = Path(tmp) / 'test.sqlite3'
+    service_mod.IndexService.BACKUP_DIR = Path(tmp) / 'index_backup'   # keep the real backups and logs untouched
+    techlog.LOG_DIR = Path(tmp) / 'logs'
     app = server.build(db_path)
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(app))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -112,9 +115,9 @@ with tempfile.TemporaryDirectory() as tmp:
     ok(call(shopper, 'GET', '/cart')[1]['count'] == 0, 'ordered lines are removed from the cart')
     ok(call(shopper, 'GET', '/products/%d' % shoes[0]['id'])[1]['skus'][0]['stock'] == 3, 'stock decreased once')
     ok(raw.execute("SELECT COUNT(*) FROM inventory_movement WHERE source='ORDER'").fetchone()[0] == 2, 'order movements recorded')
-    code, track = call(shopper, 'GET', '/orders/track?code=%s&phone=0911222333' % placed['order_code'])
-    ok(code == 200 and len(track['items']) == 2, 'tracking with code and phone')
-    ok(call(shopper, 'GET', '/orders/track?code=%s&phone=0000000000' % placed['order_code'])[0] == 404, 'wrong phone reveals nothing')
+    code, track = call(shopper, 'POST', '/orders/track', {'code': placed['order_code'], 'phone': '0911222333'})
+    ok(code == 200 and len(track['items']) == 2, 'tracking with code and phone in the body (UC-09)')
+    ok(call(shopper, 'POST', '/orders/track', {'code': placed['order_code'], 'phone': '0000000000'})[0] == 404, 'wrong phone reveals nothing')
 
     ok(call(shopper, 'PATCH', '/staff/skus/%d/price' % sku['id'], {'price': 1, 'version': 0})[0] == 403, 'customer cannot use staff API')
     ok(call(shopper, 'POST', '/auth/staff-login', {'login': 'demo', 'password': 'demo123'})[0] == 403, 'customer cannot log into staff portal')
@@ -125,7 +128,7 @@ with tempfile.TemporaryDirectory() as tmp:
     ok(call(staff, 'PATCH', '/staff/skus/%d/price' % sku['id'], {'price': 2700000, 'version': cur['version'] + 7})[1]['code'] == 'CONFLICT',
        'stale version detected')
     ok(call(staff, 'PATCH', '/staff/skus/%d/price' % sku['id'], {'price': 2700000, 'version': cur['version']})[0] == 200, 'price changed')
-    ok(call(shopper, 'GET', '/orders/track?code=%s&phone=0911222333' % placed['order_code'])[1]['items'][0]['price'] == sku['price'],
+    ok(call(shopper, 'POST', '/orders/track', {'code': placed['order_code'], 'phone': '0911222333'})[1]['items'][0]['price'] == sku['price'],
        'old order keeps its locked price (BR-04)')
     cur = call(staff, 'GET', '/products/%d' % shoes[0]['id'])[1]['skus'][0]
     ok(call(staff, 'PATCH', '/staff/skus/%d/quantity' % sku['id'], {'delta': -9, 'reason': 'Stock count', 'version': cur['version']})[1]['code'] == 'NEGATIVE_STOCK',
@@ -143,6 +146,12 @@ with tempfile.TemporaryDirectory() as tmp:
     target = next(im for im in imgs if im['image_url'].endswith('.jpg'))
     _, r = call(shopper, 'POST', '/search/image', {'image': photo(target['image_url'])})
     ok(r['status'] == 'OK' and r['cards'][0]['id'] == target['product_id'], 'image search returns the closest product')
+    first_version = built['index_version']
+    code, again = call(staff, 'POST', '/staff/index', {})
+    ok(code == 200 and again.get('previous_kept'), 'old index is kept before a rebuild (AIR-06)')
+    code, back = call(staff, 'POST', '/staff/index/restore', {})
+    ok(code == 200 and back['index_version'] == first_version and back['restored'] > 0
+       and call(shopper, 'POST', '/staff/index/restore', {})[0] == 403, 'staff can restore the previous index')
 
     # advisor + compare (extra feature); CLUTCH_LLM=0 keeps the test offline: the rule-based picks answer
     os.environ['CLUTCH_LLM'] = '0'
@@ -168,6 +177,16 @@ with tempfile.TemporaryDirectory() as tmp:
         results = list(pool.map(race, range(4)))
     ok(results.count(200) == 1 and results.count(409) == 3, 'only one of four concurrent orders gets the last pair')
     ok(raw.execute('SELECT available_quantity FROM sku WHERE sku_id=?', (left_sku,)).fetchone()[0] == 0, 'stock ends at zero')
+    # brand/colour filters (FR-03) and the tracking limit (UC-09 A4) go last: the limit blocks this client
+    b = shoes[0]['brand']
+    _, r = call(shopper, 'POST', '/search', {'query': '', 'filters': {'brand': b, 'kind': 'SHOE'}})
+    ok(r['items'] and all(i['brand'] == b for i in r['items']), 'brand filter keeps one brand')
+    _, r = call(shopper, 'POST', '/search', {'query': 'giay', 'filters': {'brand': b, 'kind': 'SHOE'}})
+    ok(all(i['brand'] == b for i in r['items']), 'brand filter also applies to label search')
+    ok(any(techlog.LOG_DIR.glob('tech-*.log')) and 'query' not in next(techlog.LOG_DIR.glob('tech-*.log')).read_text(), 'search calls write a technical log line (FAI-08)')
+    app.track_fails.clear()                        # the wrong-phone check above already counted one failure
+    codes = [call(shopper, 'POST', '/orders/track', {'code': 'CL-NOPE%02d' % i, 'phone': '0900000000'})[0] for i in range(6)]
+    ok(codes[:5] == [404] * 5 and codes[5] == 429, 'too many failed lookups are refused for a while')
     raw.close()
     httpd.shutdown()
 

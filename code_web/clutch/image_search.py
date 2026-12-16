@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 MAX_BYTES = 5 * 1024 * 1024          # file size limit (Table 5.7: byte and pixel limits)
-MAX_PIXELS = 40_000_000
+MAX_PIXELS = 20_000_000             # NAI-03: at most 20 megapixels
 MIN_SIDE = 32
 ALLOWED = {'JPEG', 'PNG', 'WEBP'}
 

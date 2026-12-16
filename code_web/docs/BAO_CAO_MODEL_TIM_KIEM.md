@@ -139,7 +139,7 @@ Khách gửi ảnh. Hệ thống mã hoá ảnh thành vector, so cosine với c
 
 | Bộ mã hoá | Đặc điểm | Kích thước vector | RAM |
 |---|---|---|---|
-| Histogram màu HSV | Không học, chỉ mô tả màu | 64 | ~0 |
+| Histogram màu (RGB 4×4×4) | Không học, chỉ mô tả màu | 64 | ~0 |
 | CLIP ViT-B/32 | Học từ cặp ảnh và chữ | 512 | ~0,4 GB |
 | DINOv2-small | Tự học trên ảnh, giỏi nhận dáng và chi tiết | 384 | ~0,1 GB trọng số |
 | DINOv2-small + đầu chiếu fine-tune | DINOv2 giữ cố định, chỉ huấn luyện một lớp chiếu nhỏ | 384 | +1,6 MB |

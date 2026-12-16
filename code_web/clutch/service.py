@@ -98,7 +98,8 @@ class SearchService:
         out = {'kind': f.get('kind') or None, 'brand': normalize(f.get('brand')) or None,
                'size': (str(f.get('size')).strip() or None) if f.get('size') else None,
                'max_price': int(f['max_price']) if str(f.get('max_price') or '').isdigit() else None,
-               'in_stock': bool(f.get('in_stock'))}
+               'in_stock': bool(f.get('in_stock')),
+               'colour': (colour_tokens([str(f.get('colour'))]) or {None}).pop() if f.get('colour') else None}
         if out['kind'] not in (None, 'SHOE', 'ACCESSORY'):
             raise DomainError('INVALID_INPUT', 'Invalid product kind filter.')
         return out
@@ -106,6 +107,7 @@ class SearchService:
     @staticmethod
     def _matching_skus(p, f):
         return [s for s in p.skus if (not f['size'] or s.size == f['size'])
+                and (not f.get('colour') or f['colour'] in colour_tokens([s.color]))
                 and (not f['max_price'] or s.current_price <= f['max_price'])
                 and (not f['in_stock'] or s.available_quantity > 0)]
 
@@ -222,6 +224,8 @@ class SearchService:
         for p in products:
             if kind and p.KIND != kind:
                 continue
+            if f['brand'] and normalize(p.brand) != f['brand']:
+                continue                                    # explicit brand filter (FR-03) is a hard filter
             if q.acc_type and getattr(p, 'accessory_type', None) != q.acc_type:
                 continue
             text = scores.get(p.product_id, 0.0) if free else 0.0
@@ -530,9 +534,49 @@ class IndexService:
             skipped += len(chunk) - len(ok)
             for (im, _p), v in zip(ok, enc.encode([p for _im, p in ok]) if ok else []):
                 vectors.append((im['image_id'], v))
+        # checks before switching (3.11): every photo encoded or reported, one vector size, finite values
+        dims = {len(v) for _i, v in vectors}
+        if not vectors or len(dims) != 1 or any(x != x or abs(x) == float('inf') for _i, v in vectors for x in v):
+            raise DomainError('INDEX_FAILED', 'The new index failed its checks; the current index is kept.', 500)
         index_version = 'idx-' + time.strftime('%Y%m%d%H%M%S')
         with self.db.transaction() as c:                 # the new index replaces the old one in one commit
+            old = self.embeddings.rows(c, enc.version)
+            if old:                                      # keep the previous index for rollback (AIR-06, NAI-07)
+                self._save_backup(enc.version, old)
             for image_id, v in vectors:
                 self.embeddings.upsert(c, image_id, [round(x, 6) for x in v], enc.version, index_version, now())
         return {'indexed': len(vectors), 'skipped': skipped, 'index_version': index_version,
-                'model_version': enc.version, 'seconds': round(time.perf_counter() - t0, 1)}
+                'model_version': enc.version, 'dimensions': dims.pop(), 'seconds': round(time.perf_counter() - t0, 1),
+                'previous_kept': bool(old)}
+
+    BACKUP_DIR = Path(__file__).resolve().parent.parent / 'data' / 'index_backup'
+    KEEP_BACKUPS = 2
+
+    def _backups(self, model_version):
+        safe = re.sub(r'[^\w.+-]', '_', model_version)
+        return sorted(self.BACKUP_DIR.glob(f'{safe}__*.json')), safe
+
+    def _save_backup(self, model_version, rows):
+        import json
+        self.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        files, safe = self._backups(model_version)
+        version = rows[0]['index_version']
+        (self.BACKUP_DIR / f'{safe}__{version}.json').write_text(json.dumps({'model_version': model_version, 'rows': rows}))
+        for f in self._backups(model_version)[0][:-self.KEEP_BACKUPS]:
+            f.unlink()
+
+    def restore(self, encoder=None):
+        """Puts back the previous index of the active encoder (the one replaced by the last rebuild)."""
+        import json
+        enc = get_encoder(encoder)
+        files, _ = self._backups(enc.version)
+        if not files:
+            raise DomainError('NOT_FOUND', 'There is no previous index to restore.', 404)
+        data = json.loads(files[-1].read_text())
+        with self.db.transaction() as c:
+            for r in data['rows']:
+                self.embeddings.upsert(c, r['image_id'], json.loads(r['vector_json']), enc.version,
+                                       r['index_version'], r['indexed_at'])
+        files[-1].unlink()
+        return {'restored': len(data['rows']), 'index_version': data['rows'][0]['index_version'],
+                'model_version': enc.version}

@@ -47,12 +47,13 @@ static/                   user interface (index.html, style.css, app.js) and pro
 - **Cart:** stored on the server (`cart`, `cart_item`) by session cookie. Shoes and accessories share one cart; the same SKU is merged into one line, and no stock is reserved.
 - **Order:** placed in one transaction. It checks `request_id` (no duplicate orders), re-reads price and stock, writes `orders`, `order_item` (snapshot) and `delivery_info`, decreases `sku`, writes `inventory_movement`, then clears the cart lines.
 - **Staff:** change description (`product_change_log`), change price (`product_change_log` + `version` check), adjust quantity (`inventory_movement`).
-- **Search:**
-  - Keyword search ignores accents.
-  - Voice search uses the browser's Web Speech API. The customer edits and confirms the text before the search runs.
-  - Image search uses a baseline *4×4×4 colour histogram* (64 dimensions) computed in the browser; the server compares it by cosine with `image_embedding`. Staff press **Rebuild image index** before the first image search. This is a simple baseline, not CLIP, so the results are "similar products".
+- **Search** (details and measured results in `docs/BAO_CAO_MODEL_TIM_KIEM.md`):
+  - Text: a fine-tuned bge-m3 tagger reads the labels (type, model, brand, colour, size, price; the rule parser is the fallback). With 1–2 labels every label must match; with 3 or more one may be missed, but never the model or the price. Free text without labels uses e5 + TF-IDF. Accents are ignored. Brand, colour, size, price and stock filters in the Shop toolbar are hard filters.
+  - Voice: the browser records at most 10 s of WAV and the server transcribes it with whisper-small (with catalogue hints). The customer edits and confirms the text before the search runs.
+  - Image: JPEG/PNG/WebP up to 5 MB and 20 MP. The server encodes it with the fine-tuned DINOv2-small plus a 64-bin colour histogram (`dino-ft+hist`, 448 numbers) and compares it by cosine with `image_embedding`. Staff press **Rebuild image index** after a new database; the previous index is saved first (`data/index_backup/`, last 2 kept) and **Restore previous index** brings it back.
+  - Every search and advisor request writes one line (path, status, time, model versions; never the query, photo or phone) to `data/logs/tech-YYYYMMDD.log`, kept 7 days.
 
-Main API: `GET /api/products`, `POST /api/search`, `POST /api/search/image`, `GET|POST|PUT /api/cart[/items]`, `POST /api/orders`, `GET /api/orders/track`, `POST /api/auth/*`, `/api/staff/*` (see the top of `clutch/controller.py`).
+Main API: `GET /api/products`, `POST /api/search`, `POST /api/search/image`, `GET|POST|PUT /api/cart[/items]`, `POST /api/orders`, `POST /api/orders/track` (code and phone in the body; 5 failed lookups per 10 minutes), `POST /api/auth/*`, `/api/staff/*` (see the top of `clutch/controller.py`).
 
 ## Tests
 
@@ -60,14 +61,16 @@ Main API: `GET /api/products`, `POST /api/search`, `POST /api/search/image`, `GE
 python3 tests/check_http.py
 ```
 
-Runs 38 checks on a temporary database (with the sample products):
+Runs 46 checks on a temporary database (with the sample products):
 - the 16 tables, with exactly one subclass row per product, and polymorphic `get_specification`;
 - accent-insensitive search and the kind filter;
 - cart merging with no stock held;
 - atomic orders and duplicate submission;
 - a price change before ordering, and old orders keeping their price;
 - Staff authorisation, version conflicts, non-negative quantities and history;
-- the image index;
+- the image index, its backup and restore;
+- order tracking by POST and the failed-lookup limit; brand filters; the technical log;
+- the advisor (rule-based, offline) and the compare API;
 - four orders competing for the last pair.
 
 ## Limitations
@@ -75,8 +78,8 @@ Runs 38 checks on a temporary database (with the sample products):
 - Learning prototype; it listens on `127.0.0.1` only.
 - Login sessions are kept in memory.
 - No payment, shipping or SMS.
-- Shoe photos come from Unsplash and accessory images are SVG illustrations; brands and store addresses are illustrative only.
-- Image search by colour histogram only distinguishes colours and has not been evaluated with Hit@5/MRR.
-- Voice search depends on the browser (Chrome/Edge work best).
+- The catalogue (names, prices, photos) was crawled from giaybongro.vn for study only (30 s between requests, per robots.txt); it is not for commercial use. Colour names were checked by eye (`data/colour_names.json`). Cut, cushioning and court are estimated from the model line, not read from the store.
+- The `CLUTCH_SEED=sample` products use stock photos and SVG illustrations; their brands and store addresses are illustrative only.
+- Voice recording needs a browser microphone (Chrome/Edge work best); the advisor's LLM needs an NVIDIA NIM key.
 
 Version 1 is saved in `../code_web_v1_backup.zip`.

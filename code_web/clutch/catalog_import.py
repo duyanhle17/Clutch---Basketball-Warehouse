@@ -186,10 +186,21 @@ def model_code(model):
     return (head + digits).upper() or 'MDL'
 
 
+COLOUR_NAMES = ROOT / 'data' / 'colour_names.json'     # names checked by eye against each photo
+SPECS = ROOT / 'data' / 'shoe_specs.json'               # notes from the store's review (tools/build_specs.py)
+
+
+def _json(path):
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
 def build_catalogue(raw=None, require_images=True, name_colours=True):
     """Returns (shoes, accessories); each product has colours [(colour, price, image_url)]."""
     raw = raw if raw is not None else json.loads(RAW.read_text(encoding='utf-8'))
-    groups = {}
+    groups, checked = {}, (_json(COLOUR_NAMES) if name_colours else {})
     for rec in raw:
         if SKIP.search(rec['name']) or not rec.get('price'):
             continue
@@ -216,10 +227,13 @@ def build_catalogue(raw=None, require_images=True, name_colours=True):
         g['sources'].append(rec['url'])
         if site_code:
             g.setdefault('site_codes', []).append(site_code.group(1))
-        photo = name_colours and photo_colour(IMG_DIR / f"{rec['source_id']}.jpg")
-        if colour and photo and not colour_words_in(colour):
-            colour = f'{colour} ({photo})'        # "Valentine (Pink / White)": searchable by colour
-        colour = colour or photo or 'Colourway'
+        if str(rec['source_id']) in checked:
+            colour = checked[str(rec['source_id'])]  # hand-checked name wins over the automatic one
+        else:
+            photo = name_colours and photo_colour(IMG_DIR / f"{rec['source_id']}.jpg")
+            if colour and photo and not colour_words_in(colour):
+                colour = f'{colour} ({photo})'        # "Valentine (Pink / White)": searchable by colour
+            colour = colour or photo or 'Colourway'
         names = [c[0] for c in g['colours']]
         if colour in names:
             n = 2
@@ -266,15 +280,21 @@ def wanted_images():
 def describe_shoe(g, sig, cut, cush, court):
     cut_text = {'LOW': 'low-cut', 'MID': 'mid-cut', 'HIGH': 'high-cut'}[cut]
     court_text = {'INDOOR': 'indoor courts', 'OUTDOOR': 'outdoor courts', 'BOTH': 'indoor and outdoor courts'}[court]
-    parts = [f"{g['brand'].title()} {g['model']}: a {cut_text} basketball shoe with {cush} cushioning for {court_text}."]
+    brand = g['brand'].title()
+    name = g['model'] if g['model'].lower().startswith(brand.lower()) else f"{brand} {g['model']}"
+    parts = [f"{name}: a {cut_text} basketball shoe with {cush} cushioning for {court_text}."]
     if sig:
         parts.append(f'Signature line of {sig}.')
     parts.append('Colourways: ' + ', '.join(c[0] for c in g['colours']) + '.')
     return ' '.join(parts)
 
 
-def court_of(brand):
-    """Outdoor-capable rubber is a selling point of the Chinese brands; the rest are treated as indoor."""
+def court_of(brand, model=None):
+    """ESTIMATE, not read from the store: the store pages give no court type. A review note on outdoor use
+    (data/shoe_specs.json) wins; otherwise outdoor-capable rubber is taken as a selling point of the Chinese
+    brands and the rest are treated as indoor. Cut and cushioning come from the LINES table in the same way."""
+    if model and (_json(SPECS).get(model) or {}).get('fields', {}).get('outdoor'):
+        return 'BOTH'
     return 'BOTH' if brand in ('ANTA', 'PEAK', 'LI-NING', 'RIGORER', 'CROSSOVER') else 'INDOOR'
 
 
@@ -301,7 +321,7 @@ def insert_all(c, products, t):
     for g in sorted(shoes, key=lambda g: (g['brand'], g['model'])):
         sig, cut, cush = line_of(g['model'])
         cush = cush or BRAND_CUSHION.get(g['brand'], 'EVA foam')
-        court = court_of(g['brand'])
+        court = court_of(g['brand'], g['model'])
         pid = products.insert_shoe(c, g['model'], g['brand'], describe_shoe(g, sig, cut, cush, court),
                                    cut, cush, court, sig, t)
         base = f"{code_part(g['brand'], 3)}-{model_code(g['model'])}-{pid:03d}"
