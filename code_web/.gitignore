@@ -5,3 +5,4 @@ data/cache/
 data/text_index/
 .env.local
 .env
+clutch.sqlite3.bak

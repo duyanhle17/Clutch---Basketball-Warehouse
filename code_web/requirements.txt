@@ -1,0 +1,9 @@
+# Clutch web app. Python 3.9+.
+# The shop, cart, orders and Staff pages need only the standard library.
+# These packages enable AI search (UC-05): image (DINOv2), voice (Whisper) and the
+# text tagger / ranker. Without them the app still runs and text search falls back to rules.
+numpy>=1.24
+torch>=2.2
+transformers>=4.44
+pillow>=10.0
+sentence-transformers>=3.0

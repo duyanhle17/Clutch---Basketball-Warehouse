@@ -1,0 +1,6 @@
+# Search experiments in tests/search_eval (training, evaluation, synthetic voice data).
+-r requirements.txt
+datasets>=2.20
+edge-tts>=6.1
+soundfile>=0.12
+psutil>=5.9

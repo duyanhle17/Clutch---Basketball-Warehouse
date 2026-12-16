@@ -1,6 +1,16 @@
 # CLUTCH — web prototype for selling basketball shoes and accessories (v2)
 
-Prototype for Le Duy Anh's minor thesis. Runs on Python 3.9+ with the standard library only; nothing else to install.
+Prototype for Le Duy Anh's minor thesis. Runs on Python 3.9+.
+
+The shop, cart, orders and Staff pages use the standard library only. AI search (image with DINOv2, voice with Whisper, the text tagger) needs extra packages:
+
+```bash
+cd code_web
+python3 -m pip install -r requirements.txt          # AI search (about 3 GB of models download on first use)
+python3 -m pip install -r requirements-eval.txt     # only to rerun the experiments in tests/search_eval
+```
+
+The fine-tuned DINOv2 heads are in `tests/search_eval/data/models/`. The text tagger weights (0.5-2.3 GB) are not in git: copy `data/models/tagger-*` from the training machine or retrain it (see `docs/BAO_CAO_MODEL_TIM_KIEM.md`); without them text search uses the rule parser.
 
 ## Run
 
@@ -9,7 +19,7 @@ cd code_web
 python3 server.py
 ```
 
-Open **http://127.0.0.1:8000**. The first run creates `clutch.sqlite3` with 10 shoes and 5 accessories. To reset the data, stop the server, delete `clutch.sqlite3` and run it again. To change the port: `PORT=8001 python3 server.py`.
+Open **http://127.0.0.1:8000**. The first run creates `clutch.sqlite3` from the crawled catalogue in `data/giaybongro.json` (30 shoe models and 14 accessories; `CLUTCH_SEED=sample` loads the 15 sample products instead). After a new database, log in as Staff and press *Rebuild image index* once so image search has an index. To reset the data, stop the server, delete `clutch.sqlite3` and run it again. To change the port: `PORT=8001 python3 server.py`.
 
 | Role | Username | Password |
 | --- | --- | --- |
@@ -46,7 +56,7 @@ Main API: `GET /api/products`, `POST /api/search`, `POST /api/search/image`, `GE
 python3 tests/check_http.py
 ```
 
-Runs 36 checks on a temporary database:
+Runs 38 checks on a temporary database (with the sample products):
 - the 16 tables, with exactly one subclass row per product, and polymorphic `get_specification`;
 - accent-insensitive search and the kind filter;
 - cart merging with no stock held;
