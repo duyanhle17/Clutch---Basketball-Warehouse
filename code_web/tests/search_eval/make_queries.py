@@ -8,13 +8,14 @@ both the labels and which words carry each label (BIO tags for training a token 
      B-MODEL I-MODEL B-COLOUR B-SIZE I-SIZE
     labels: {"model": ["Lebron 19"], "colour": "blue", "size": "42"}
 
-Splits:
-  train  ~800  wording pool A, with typing noise (no diacritics 30%, one typo 10%)
-  dev    ~200  wording pool A, same noise, different queries: picks the best epoch / learning rate
-  test   ~300  wording pool B (never seen in training) and heavier noise (40% / 15%)
-Test therefore measures generalisation to new wordings, not memory of the training phrases.
+Splits (three wording pools per label: A, B and NOVEL; product names are shared, the catalogue is fixed):
+  train       1500  pools A + B + extra synonyms, typing noise (no diacritics 30%, one typo 10%)
+  dev          300  same pools and noise, other queries: picks the best epoch / learning rate
+  test         299  pool B only (words seen in training, new sentences), heavier noise (40% / 15%)
+  test_novel   200  NOVEL pool: words used by no other split, heavier noise -> honest generalisation
+  voice        100  pool B, no noise (--voice; read aloud by eval_voice.py)
 
-Output (tests/search_eval/data/): train.jsonl, dev.jsonl, test.jsonl. One line:
+Output (tests/search_eval/data/): train.jsonl, dev.jsonl, test.jsonl, test_novel.jsonl. One line:
     {"id", "query", "tokens", "tags", "labels", "split"}
 """
 import random
