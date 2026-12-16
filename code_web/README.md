@@ -10,7 +10,7 @@ python3 -m pip install -r requirements.txt          # AI search (about 3 GB of m
 python3 -m pip install -r requirements-eval.txt     # only to rerun the experiments in tests/search_eval
 ```
 
-The fine-tuned DINOv2 heads are in `tests/search_eval/data/models/`. The text tagger weights (0.5-2.3 GB) are not in git: copy `data/models/tagger-*` from the training machine or retrain it (see `docs/BAO_CAO_MODEL_TIM_KIEM.md`); without them text search uses the rule parser.
+The fine-tuned DINOv2 heads are in `tests/search_eval/data/models/`. The text tagger weights (0.5-2.3 GB) are not in git: copy `data/models/tagger-*` from the training machine or retrain it (see `docs/BAO_CAO_MODEL_TIM_KIEM.md`); without them text search uses the rule parser. Step-by-step setup on a Mac (Vietnamese): `docs/HUONG_DAN_CHAY_TREN_MAC.md`.
 
 ## Run
 

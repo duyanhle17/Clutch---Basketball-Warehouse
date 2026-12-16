@@ -10,3 +10,4 @@ data/giaybongro_details.json
 data/index_backup/
 data/logs/
 clutch.sqlite3.bak*
+.venv/
