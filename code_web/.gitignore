@@ -6,3 +6,4 @@ data/text_index/
 .env.local
 .env
 clutch.sqlite3.bak
+data/giaybongro_details.json

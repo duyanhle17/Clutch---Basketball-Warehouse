@@ -115,7 +115,7 @@ function card(p, w, n) {
   const label = /^Colourway/.test(w.color) ? '' : w.color;
   return `<article class="card">
     <div class="card-media"><a href="${href}" tabindex="-1" aria-hidden="true"><img class="${imgClass(w.image || '')}" src="${esc(w.image || '')}" alt="" loading="lazy"></a>
-      <span class="badge">${KIND[p.kind]}</span>${w.in_stock ? '' : '<span class="badge out">SOLD OUT</span>'}
+      <span class="badge">${KIND[p.kind]}</span>${w.in_stock ? '' : `<span class="badge out${p.kind === 'SHOE' ? ' low' : ''}">SOLD OUT</span>`}${p.kind === 'SHOE' ? cmpBtn(p.id, 'on-card') : ''}
       <div class="card-actions"><button type="button" class="card-btn" data-quick="${data}" aria-label="Quick view: ${esc(p.name)} ${esc(w.color)}">QUICK VIEW</button>${w.in_stock ? `<button type="button" class="card-btn dark" data-add="${data}" aria-label="Add to cart: ${esc(p.name)} ${esc(w.color)}">ADD TO CART</button>` : `<a class="card-btn dark" href="${href}">VIEW DETAILS</a>`}</div></div>
     <a class="card-body" href="${href}"><div class="swatches">${colorHex(w.color) ? `<span class="dot" title="${esc(w.color)}" style="background:${colorHex(w.color)}"></span>` : ''}</div>
     <h3>${esc(p.name)}${label ? ` <span class="cw">${esc(label)}</span>` : ''}</h3><div class="meta">${esc(p.brand)} · ${esc(p.code)}${n > 1 ? ` · ${n} colours` : ''}</div>
@@ -356,7 +356,7 @@ async function productPage(id, startColor = null) {
         <div class="label"><span>SIZE</span>${p.kind === 'SHOE' ? '<span>EU</span>' : ''}</div><div class="chips">${skus.map(s => `<button class="chip ${s.size === size ? 'on' : ''}" data-s="${esc(s.size)}" ${s.stock ? '' : 'disabled'}>${esc(s.size)}</button>`).join('')}</div>
         <div class="stock">${sku ? `${sku.stock} in stock · SKU ${esc(sku.code)}` : 'Choose a size to see the available quantity.'}</div>
         <div class="label"><span>QUANTITY</span></div><div class="qty"><button id="qm" aria-label="Decrease">−</button><input id="qv" value="${qty}" inputmode="numeric" aria-label="Quantity"><button id="qp" aria-label="Increase">+</button></div>
-        <div style="margin-top:22px"><button class="btn dark full" id="add" ${sku && sku.stock ? '' : 'disabled'}>ADD TO CART <span>↗</span></button></div>
+        <div style="margin-top:22px"><button class="btn dark full" id="add" ${sku && sku.stock ? '' : 'disabled'}>ADD TO CART <span>↗</span></button></div>${p.kind === 'SHOE' ? `<div class="pdp-cmp">${cmpBtn(p.id, 'wide')}<a href="#/compare">Not sure? Ask the advisor →</a></div>` : ''}
         <table class="spec">${p.specification.map(s => `<tr><td>${esc(s.label)}</td><td>${esc(s.value)}</td></tr>`).join('')}<tr><td>Brand</td><td>${esc(p.brand)}</td></tr><tr><td>Product code</td><td>${esc(p.code)}</td></tr></table></div></section>`;
     $$('[data-i]').forEach(b => b.onclick = () => { img = +b.dataset.i; render(); });
     $$('[data-c]').forEach(b => b.onclick = () => { color = b.dataset.c; size = null; const i = p.colors.indexOf(color); if (p.images[i]) img = i; render(); });
@@ -542,6 +542,167 @@ async function staff() {
   };
 }
 
+/* ---------------- compare tray + shoe advisor (extra feature, outside the 18 use cases) ---------------- */
+// The chosen shoes live in localStorage (they survive a reload); the advisor chat lives in sessionStorage.
+const CMP_MAX = 4, CMP_KEY = 'clutch-compare', ADV_KEY = 'clutch-advisor';
+const CUT_L = {LOW: 'Low', MID: 'Mid', HIGH: 'High'}, COURT_L = {INDOOR: 'Indoor', OUTDOOR: 'Outdoor', BOTH: 'Indoor + outdoor'};
+const NEED_L = {brand: 'brand', price: 'price', size: 'size', cut: 'cut', court: 'court', colour: 'colour', model: 'model'};
+const ADV_EXAMPLES = ['Mình chơi hậu vệ, hay đột phá, sân ngoài trời, tầm 2 triệu',
+  'Trung phong nặng 85kg, cần giày cổ cao, đệm êm', 'Sinh viên chơi sân xi măng, giá rẻ, bám sân tốt',
+  'Nike dưới 3 triệu size 42, cần cảm giác sân'];
+const cmpIds = () => { try { return JSON.parse(localStorage.getItem(CMP_KEY) || '[]').filter(Number.isInteger).slice(0, CMP_MAX); } catch (_) { return []; } };
+const advLog = () => { try { return JSON.parse(sessionStorage.getItem(ADV_KEY) || '[]'); } catch (_) { return []; } };
+const cmpLabel = on => on ? '✓ COMPARING' : '+ COMPARE';
+const cmpBtn = (id, cls = '') => { const on = cmpIds().includes(id); return `<button type="button" class="cmp ${cls} ${on ? 'on' : ''}" data-cmp="${id}" aria-pressed="${on}">${cmpLabel(on)}</button>`; };
+function setCmp(ids) {
+  ids = [...new Set(ids)].slice(0, CMP_MAX);
+  localStorage.setItem(CMP_KEY, JSON.stringify(ids));
+  $$('[data-cmp]').forEach(b => { const on = ids.includes(+b.dataset.cmp); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.textContent = cmpLabel(on); });
+  renderTray();
+  if ($('#compare')) {
+    try { history.replaceState(history.state, '', '#/compare' + (ids.length ? '?ids=' + ids.join(',') : '')); } catch (_) {}
+    compareTable();
+  }
+}
+function toggleCmp(id) {
+  const ids = cmpIds();
+  if (ids.includes(id)) return setCmp(ids.filter(x => x !== id));
+  if (ids.length >= CMP_MAX) return toast(`You can compare up to ${CMP_MAX} shoes. Remove one first.`);
+  setCmp([...ids, id]);
+}
+function renderTray() {
+  const ids = cmpIds(), t = $('#cmp-tray');
+  t.hidden = !ids.length || location.hash.startsWith('#/compare');
+  t.innerHTML = ids.length ? `<span class="cmp-count"><b>${ids.length}</b> / ${CMP_MAX} shoes to compare</span>
+    <a class="btn dark" href="#/compare?ids=${ids.join(',')}">COMPARE NOW <span>↗</span></a><button type="button" class="cmp-clear">CLEAR</button>` : '';
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-cmp]');
+  if (b) { e.preventDefault(); toggleCmp(+b.dataset.cmp); return; }
+  if (e.target.closest('.cmp-clear')) setCmp([]);
+});
+
+const pricePair = d => d.price_min === d.price_max ? vnd(d.price_min) : `${vnd(d.price_min)} – ${vnd(d.price_max)}`;
+function pickHtml(p, n, c) {
+  const cw = c.colourways.find(w => w.color === c.colour) || c.colourways[0] || {};
+  const img = cw.image || c.images[0] || '';
+  return `<li class="pick"><a class="pick-img" href="#/product/${c.id}${cw.color ? '?c=' + encodeURIComponent(cw.color) : ''}"><img class="${imgClass(img)}" src="${esc(img)}" alt=""><span class="pick-n">${n + 1}</span></a>
+    <div class="pick-body"><div class="pick-top"><h3><a href="#/product/${c.id}">${esc(c.name)}</a></h3><span class="pick-price">${pricePair(c)}</span></div>
+    <div class="pick-meta">${esc(c.brand)} · ${CUT_L[c.cut]} cut · ${esc(c.cushioning)} · ${COURT_L[c.court_type]}${c.strict ? '' : ` · <span class="miss">misses ${c.missed.map(m => NEED_L[m] || m).join(', ') || 'a condition'}</span>`}</div>
+    <p>${esc(p.reason)}</p><div class="pick-actions"><a class="pick-link" href="#/product/${c.id}">DETAILS →</a>${cmpBtn(c.id)}</div></div></li>`;
+}
+function turnHtml(t) {
+  const r = t.r, by = Object.fromEntries(r.candidates.map(c => [c.id, c]));
+  const chips = [...Object.entries(r.understood).filter(([k]) => k !== 'kind').map(([k, v]) => `${k.replace('_', ' ')}: ${Array.isArray(v) ? v.join(', ') : (/price/.test(k) ? vnd(v) : v)}`),
+    ...(r.target_price ? [`around ${vnd(r.target_price)}`] : []), ...r.needs.map(n => n.name)];
+  const picks = r.picks.filter(p => by[p.id]);
+  const others = r.candidates.filter(c => !picks.some(p => p.id === c.id));
+  const src = r.source === 'llm' ? `AI · ${esc(r.model.split('/').pop())}` : `Rule-based${r.llm_note ? ' · ' + esc(r.llm_note) : ''}`;
+  return `<div class="msg you"><div class="bubble">${esc(t.need)}</div></div>
+    <div class="msg bot"><span class="avatar" aria-hidden="true">C</span><div class="bubble">
+      <div class="adv-chips">${chips.length ? `<span>Understood</span>${chips.map(c => `<b>${esc(c)}</b>`).join('')}` : '<span>No condition found, so I looked at the whole range.</span>'}</div>
+      ${r.relaxed ? '<p class="adv-warn">No shoe matches every condition, so these are the closest ones.</p>' : ''}
+      <p class="adv-summary">${esc(r.summary)}</p>
+      <ol class="picks">${picks.map((p, n) => pickHtml(p, n, by[p.id])).join('')}</ol>
+      ${others.length ? `<div class="adv-others"><span>Also considered</span>${others.map(c => `<a href="#/product/${c.id}">${esc(c.name)} <i>${vnd(c.price_min)}</i></a>`).join('')}</div>` : ''}
+      <div class="adv-foot"><button type="button" class="btn dark" data-cmp-set="${picks.map(p => p.id).join(',')}">COMPARE THESE ${picks.length} <span>↓</span></button><span class="took">${src} · ${r.candidates.length} candidates · ${(r.took_ms / 1000).toFixed(1)} s</span></div>
+    </div></div>`;
+}
+const ADV_HELLO = `<div class="msg bot"><span class="avatar" aria-hidden="true">C</span><div class="bubble"><p class="adv-summary">Hi! Tell me how you play: your position, the court, what matters to you and your budget. I will pick shoes from our range and explain why.</p>
+  <p class="hello-sub">Chào bạn! Cứ nói vị trí, sân hay chơi, ngân sách… mình sẽ gợi ý giày phù hợp. Bạn có thể hỏi tiếp, mình nhớ các câu trước.</p></div></div>`;
+async function comparePage(params) {
+  if (params.get('ids')) setCmp(params.get('ids').split(',').map(Number).filter(Number.isInteger));
+  view.innerHTML = `<section class="advisor"><div class="adv-intro"><span class="eyebrow">SHOE ADVISOR · COMPARE</span><h1 class="big">Find your <em>pair</em></h1>
+      <p class="lead">Chat with the advisor about how you play. The search model reads your conditions, we pick the closest shoes in our range, and the AI explains which ones fit you, using only our product facts.</p>
+      <div class="adv-steps"><span><b>1</b>Your need</span><span><b>2</b>Labels from the search model</span><span><b>3</b>Top shoes</span><span><b>4</b>AI picks + compare</span></div></div>
+    <div class="chat"><div class="chat-head"><span class="avatar" aria-hidden="true">C</span><div><b>Clutch Advisor</b><span class="online">Online · answers in about 2 s</span></div><button type="button" class="chat-new" id="adv-reset">NEW CHAT</button></div>
+      <div class="chat-body" id="adv-log" aria-live="polite"></div>
+      <div class="chat-quick" id="adv-quick">${ADV_EXAMPLES.map(x => `<button type="button" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <form id="adv-form" class="chat-input"><textarea name="need" rows="1" maxlength="300" required aria-label="Your message" placeholder="Nhập nhu cầu… vd: tôi đánh C, khá cao, chân size 42"></textarea>
+        <button class="chat-send" id="adv-ask" aria-label="Send">➤</button></form></div></section>
+    <section class="compare" id="compare"></section>`;
+  const log = advLog(), box = $('#adv-log'), form = $('#adv-form'), ta = form.need;
+  const draw = () => { box.innerHTML = ADV_HELLO + log.map(turnHtml).join(''); $('#adv-quick').hidden = log.length > 0; };
+  const toBottom = (smooth = true) => box.scrollTo({top: box.scrollHeight, behavior: smooth ? 'smooth' : 'auto'});
+  const fit = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; };
+  draw(); toBottom(false);
+  async function ask(need) {
+    $('#adv-ask').disabled = true; $('#adv-quick').hidden = true;
+    box.insertAdjacentHTML('beforeend', `<div class="msg you"><div class="bubble">${esc(need)}</div></div><div class="msg bot typing"><span class="avatar" aria-hidden="true">C</span><div class="bubble"><span class="dots"><i></i><i></i><i></i></span> Reading your need and comparing shoes</div></div>`);
+    toBottom(); ta.value = ''; fit();
+    const context = log.slice(-2).map(t => t.need);
+    let added = false;
+    try {
+      const r = await api('/advise', {method: 'POST', body: {need, context}});
+      log.push({need, r}); while (log.length > 8) log.shift(); added = true;
+      sessionStorage.setItem(ADV_KEY, JSON.stringify(log));
+    } catch (err) { toast(err.message); ta.value = need; fit(); }
+    draw(); $('#adv-ask').disabled = false; ta.focus();
+    const msgs = $$('.msg.you', box), last = msgs[msgs.length - 1];       // show the new answer from its top
+    if (added && last) box.scrollTo({top: last.offsetTop - 12, behavior: 'smooth'}); else toBottom();
+  }
+  form.onsubmit = e => { e.preventDefault(); const need = ta.value.trim(); if (need) ask(need); };
+  ta.oninput = fit;
+  ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } };
+  $$('[data-ex]').forEach(b => b.onclick = () => { ta.value = b.dataset.ex; form.requestSubmit(); });
+  $('#adv-reset').onclick = () => { log.length = 0; sessionStorage.removeItem(ADV_KEY); draw(); ta.focus(); };
+  box.onclick = e => { const s = e.target.closest('[data-cmp-set]'); if (s) { const ids = s.dataset.cmpSet.split(',').map(Number); cmpSlots = Math.max(2, ids.length); setCmp(ids); $('#compare').scrollIntoView({behavior: 'smooth'}); } };
+  await compareTable();
+}
+
+// Compare: choose the number of columns (2-4); every column has its own shoe picker, so a shoe can be
+// swapped in place. Picking a shoe that is already in another column swaps the two columns.
+let cmpOnlyDiff = false;
+let cmpSlots = Math.min(CMP_MAX, Math.max(2, +localStorage.getItem('clutch-compare-slots') || 2));
+function setSlots(n) {
+  cmpSlots = n; localStorage.setItem('clutch-compare-slots', String(n));
+  const ids = cmpIds(); if (ids.length > n) return setCmp(ids.slice(0, n));
+  compareTable();
+}
+function chooseIn(col, id) {
+  const ids = cmpIds(), at = ids.indexOf(id);
+  if (!id) { if (col < ids.length) ids.splice(col, 1); }
+  else if (at >= 0) { [ids[at], ids[col]] = [ids[col], ids[at]]; }
+  else if (col < ids.length) ids[col] = id;
+  else ids.push(id);
+  setCmp(ids.filter(Number.isInteger));
+}
+async function compareTable() {
+  const box = $('#compare'); if (!box) return;
+  let ids = cmpIds();
+  if (ids.length > cmpSlots) cmpSlots = ids.length;
+  const shoes = (await products()).filter(p => p.kind === 'SHOE');
+  let items = [], fields = [];
+  if (ids.length) {
+    try { const r = await api('/compare?ids=' + ids.join(',')); items = r.items; fields = r.fields; }
+    catch (e) { box.innerHTML = `<div class="note warn">${esc(e.message)}</div>`; return; }
+  }
+  const cols = Array.from({length: cmpSlots}, (_, i) => items[i] || null);
+  const picker = (d, i) => `<label class="cmp-pick"><span class="sr">Shoe in column ${i + 1}</span><select data-col="${i}">
+      <option value="">${d ? '— Remove this shoe —' : 'Choose a shoe…'}</option>${shoes.map(p => `<option value="${p.id}" ${d && d.id === p.id ? 'selected' : ''}>${esc(p.brand)} · ${esc(p.name)}</option>`).join('')}</select></label>`;
+  const headCell = (d, i) => d ? `<div class="cmp-col">${picker(d, i)}<a href="#/product/${d.id}" class="cmp-img"><img class="${imgClass(d.images[0] || '')}" src="${esc(d.images[0] || '')}" alt=""></a>
+      <a href="#/product/${d.id}" class="cmp-name">${esc(d.name)}</a><div class="cmp-col-actions"><button type="button" class="card-btn dark" data-quick="${d.id}">QUICK VIEW</button><button type="button" class="cmp-x" data-col-x="${i}" aria-label="Remove ${esc(d.name)}">✕</button></div></div>`
+    : `<div class="cmp-col empty">${picker(null, i)}<div class="cmp-img cmp-blank"><span>+</span>Choose a shoe for column ${i + 1}</div></div>`;
+  const rows = [['Price', pricePair], ['Brand', d => d.brand], ['Cut', d => CUT_L[d.cut] || '—'], ['Cushioning', d => d.cushioning || '—'],
+    ['Court', d => COURT_L[d.court_type] || '—'], ['Signature line', d => d.signature || '—'], ['EU sizes in stock', d => d.sizes_in_stock.join(', ') || 'Sold out'],
+    ['Colourways', d => `${d.colors.length} · ${d.colors.join(', ')}`]];
+  const notes = fields.map(f => [f.label, d => d.store_notes[f.key] || '—']);
+  const anyNotes = items.some(d => Object.keys(d.store_notes).length);
+  const row = ([label, fn], note) => { const vals = items.map(fn), diff = vals.length > 1 && new Set(vals).size > 1;
+    return `<tr class="${diff ? 'diff' : 'same'}${note ? ' note-row' : ''}"><th scope="row">${esc(label)}</th>${cols.map((d, i) => `<td>${d ? esc(vals[i]) : ''}</td>`).join('')}</tr>`; };
+  box.innerHTML = `<div class="section-head"><div><span class="eyebrow">COMPARE</span><h2 class="big">Side by <em>side</em></h2></div>
+      <div class="cmp-slots" role="group" aria-label="Number of columns"><span>COLUMNS</span>${[2, 3, 4].map(n => `<button type="button" class="${n === cmpSlots ? 'on' : ''}" data-slots="${n}" aria-pressed="${n === cmpSlots}">${n}</button>`).join('')}</div></div>
+    <div class="cmp-tools"><label class="cmp-only"><input type="checkbox" id="cmp-diff" ${cmpOnlyDiff ? 'checked' : ''} ${items.length > 1 ? '' : 'disabled'}> Show only the differences</label><span class="cmp-key"><i></i> differs between the shoes</span></div>
+    <div class="cmp-scroll"><table class="cmp-table ${cmpOnlyDiff ? 'only-diff' : ''}" style="--n:${cmpSlots}"><thead><tr><th></th>${cols.map((d, i) => `<th scope="col">${headCell(d, i)}</th>`).join('')}</tr></thead>
+      ${items.length ? `<tbody>${rows.map(x => row(x)).join('')}${anyNotes ? `<tr class="group"><th colspan="${cmpSlots + 1}">FROM THE STORE REVIEW <span>Short notes taken from each product page (Vietnamese), "—" when the page has no review</span></th></tr>${notes.map(x => row(x, true)).join('')}` : ''}</tbody>` : ''}</table></div>
+    ${!items.length ? '<p class="cmp-hint">Choose a shoe in each column, ask the advisor and press <b>COMPARE THESE</b>, or press <b>+ COMPARE</b> on any shoe.</p>' : ''}
+    ${anyNotes ? `<p class="cmp-src">Sources: ${items.filter(d => d.source).map(d => `<a href="${esc(d.source)}" target="_blank" rel="noopener">${esc(d.name)}</a>`).join(' · ')}</p>` : ''}`;
+  $$('select[data-col]', box).forEach(s => s.onchange = () => chooseIn(+s.dataset.col, s.value ? +s.value : null));
+  $$('[data-col-x]', box).forEach(b => b.onclick = () => chooseIn(+b.dataset.colX, null));
+  $$('[data-slots]', box).forEach(b => b.onclick = () => setSlots(+b.dataset.slots));
+  const diff = $('#cmp-diff'); if (diff) diff.onchange = e => { cmpOnlyDiff = e.target.checked; $('.cmp-table').classList.toggle('only-diff', cmpOnlyDiff); };
+}
+
 /* ---------------- router ---------------- */
 async function route() {
   routing = true;
@@ -559,7 +720,8 @@ async function renderRoute(saved) {
   const params = new URLSearchParams(qs || '');
   document.body.classList.toggle('page', path !== '/');
   header.style.transition = 'none'; header.classList.toggle('solid', path !== '/'); void header.offsetWidth; header.style.transition = '';
-  $$('.main-nav a').forEach(a => a.classList.toggle('active', a.getAttribute('href') === location.hash));
+  $$('.main-nav a').forEach(a => a.classList.toggle('active', a.getAttribute('href') === location.hash || (path === '/compare' && a.getAttribute('href') === '#/compare')));
+  renderTray();
   view.innerHTML = '<p class="loading">Loading…</p>'; window.scrollTo(0, 0); onScroll();
   try {
     if (path === '/') await home();
@@ -569,6 +731,7 @@ async function renderRoute(saved) {
     else if (path === '/track') await track(params, saved.track);
     else if (path === '/account') await account();
     else if (path === '/staff') await staff();
+    else if (path === '/compare') await comparePage(params);
     else view.innerHTML = '<p class="loading">Page not found.</p>';
   } catch (e) { view.innerHTML = `<p class="loading">${esc(e.message)}</p>`; }
   onScroll();

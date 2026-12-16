@@ -111,23 +111,25 @@ Mỗi ô lấy kết quả tốt hơn giữa hai cách chuẩn hoá. Ở vòng 1
 | test | 0,98 | 0,94 | 0,93 | 0,99 | 1,00 | 1,00 | **0,976** | 0,940 |
 | test_novel | 0,99 | 0,99 | 1,00 | 0,79 | 1,00 | 1,00 | **0,963** | 0,895 |
 
-**Bảng 3. LLM đối chứng (đo sơ bộ)**
+**Bảng 3. LLM đối chứng trên 200 câu test_novel (519 nhãn), so với bge-m3 vòng 2**
 
-| Mô hình | Số câu | Khớp đủ cả câu | Thời gian/câu |
-|---|---|---|---|
-| qwen4-35b-a3b (NIM) | 30 | 0,767 | ~620 ms |
-| glm-5.3-flash (NIM) | — | *chưa đo: dịch vụ NIM lỗi 503 hoặc quá thời gian trong lúc thử nghiệm* | — |
+| Mô hình | type | model | brand | colour | size | price | **Micro** | Khớp đủ cả câu | Nhãn thừa | Thời gian/câu p50 (p95) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| glm-5.3-flash (NIM) | 0,99 | 0,99 | 1,00 | 0,95 | 0,99 | 1,00 | **0,987** | 0,975 | 0 | ~4,6 s (28,1 s) |
+| qwen4-35b-a3b (NIM) | 0,95 | 0,97 | 1,00 | 0,85 | 1,00 | 1,00 | 0,961 | 0,885 | 6 | ~0,8 s (1,7 s) |
+| bge-m3 fine-tune (máy cục bộ) | 0,99 | 0,99 | 1,00 | 0,79 | 1,00 | 1,00 | 0,963 | 0,895 | 4 | ~65 ms |
 
-Qwen4 mới được chấm bằng cách cũ. Cần chấm lại theo độ đo micro trên đủ 200 câu test_novel trước khi đưa vào bảng chính.
+Cả hai LLM chạy với cùng một system prompt, `temperature = 0`, không có ví dụ huấn luyện riêng (zero-shot). Chấm bằng cùng script và cùng độ đo với Bảng 1–2 (`eval_understanding.py --test test_novel.jsonl`, kết quả ở `results_llm_test_novel.jsonl`). GLM có 1 câu trả về rỗng (tính là sai), không câu nào sai định dạng JSON. Thời gian đo từ máy phát triển qua mạng tới máy chủ NIM, nên phụ thuộc tải của dịch vụ lúc đo.
 
 ### 3.8. Nhận xét
 
 - **Bổ sung từ đồng nghĩa vào train là thay đổi hiệu quả nhất.** Với bge-m3, micro trên từ chưa gặp tăng từ 0,900 lên 0,963 và nhãn thừa giảm khoảng 10 lần. Lý do: mô hình học được rằng một nhãn có nhiều cách nói, nên nhận ra cả những cách nói chưa gặp.
 - bge-m3 tốt nhất trên test_novel. Ở tập test thường, ba mô hình sát nhau (0,948–0,976), nên tập này phân biệt kém.
 - Điểm yếu còn lại là **tên màu chưa gặp** (0,79), ví dụ "xám khói", "màu mun", "xanh coban". Các tên này không có quan hệ chữ với tên màu chuẩn, nên bước chuẩn hoá không đoán được. Hướng khắc phục là bổ sung bảng màu, hoặc dùng LLM làm bước chuẩn hoá dự phòng.
-- Encoder fine-tune nhanh hơn LLM khoảng 10 lần (65 ms so với 620 ms), không phụ thuộc mạng, và luôn trả đúng định dạng.
+- **GLM-5.3-flash chính xác nhất** (micro 0,987, khớp đủ cả câu 0,975), cao hơn bge-m3 khoảng 2,4 điểm. Phần chênh gần như nằm hết ở **tên màu chưa gặp** (0,95 so với 0,79): LLM có sẵn kiến thức rằng "màu mun" là đen, "xanh coban" là xanh dương. Qwen4 ngang bge-m3 về micro (0,961), nhưng thêm nhiều nhãn thừa hơn và sai màu nhiều hơn.
+- Đổi lại, LLM **chậm hơn nhiều**: bge-m3 khoảng 65 ms/câu, Qwen4 khoảng 0,8 s, GLM khoảng 4,6 s (p95 lên tới 28 s). LLM còn phụ thuộc mạng và hạn mức của dịch vụ (đã gặp lỗi 503 khi thử nghiệm), trong khi encoder chạy cục bộ và luôn trả đúng định dạng.
 
-**Lựa chọn:** dùng **bge-m3 fine-tune kết hợp chuẩn hoá trigram**, cấu hình ở `CLUTCH_TAGGER`. Nếu không có mô hình, hệ thống tự quay về bộ phân tích theo luật.
+**Lựa chọn:** dùng **bge-m3 fine-tune kết hợp chuẩn hoá trigram**, cấu hình ở `CLUTCH_TAGGER`. Ô tìm kiếm cần trả lời ngay sau mỗi lần gõ, nên độ trễ quan trọng hơn khoảng 2 điểm micro. Nếu không có mô hình, hệ thống tự quay về bộ phân tích theo luật. LLM phù hợp hơn cho bước không cần trả lời tức thì, ví dụ chuẩn hoá tên màu lạ làm phương án dự phòng, hoặc trang tư vấn chọn giày.
 
 ## 4. Tìm bằng ảnh
 
@@ -261,7 +263,8 @@ Tổng RAM nằm trong ngân sách khoảng 6 GB của máy MacBook M5 16 GB. N�
 - Test_novel đổi cách nói nhưng vẫn dùng tên sản phẩm của danh mục hiện tại. Mẫu giày mới chỉ được nhận ra khi đã có trong danh mục, qua bước chuẩn hoá.
 - Tập test ảnh góc thật nhỏ (62–69 ảnh), nên sai số của Top-1 vào khoảng ±6 điểm phần trăm.
 - Thời gian đo trên CPU máy phát triển. Trên M5 với MPS cần đo lại.
-- Chưa có kết quả LLM đầy đủ (GLM, Qwen4 trên đủ tập) và chưa có kết quả hướng ảnh → nhãn bằng mô hình thị giác–ngôn ngữ, do dịch vụ NIM gián đoạn.
+- LLM chỉ được đo zero-shot với một prompt, trên một lần chạy. Thời gian phụ thuộc tải của NIM lúc đo, nên p95 của GLM (28 s) có thể khác ở lần đo khác.
+- Chưa có kết quả hướng ảnh → nhãn bằng mô hình thị giác–ngôn ngữ, do dịch vụ NIM gián đoạn.
 
 ## 8. Tái lập thí nghiệm
 

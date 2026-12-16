@@ -10,6 +10,7 @@ REST/JSON API (all under /api):
   Staff: GET /staff/products  GET /staff/history  PATCH /staff/products/<id>/description
          PATCH /staff/skus/<id>/price  PATCH /staff/skus/<id>/quantity
          GET /staff/index/images  POST /staff/index
+  Extra (outside the 18 UCs): POST /advise {need}   GET /compare?ids=1,2,3
 """
 import base64
 import binascii
@@ -24,6 +25,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from .advisor import AdvisorService
 from .model import DomainError
 from .text_search import TextSearchEngine
 from .service import (AuthService, CartService, CatalogInventoryService, CatalogService, IndexService,
@@ -44,6 +46,7 @@ class App:
         self.search = SearchService(db, self.text_engine)
         self.cart, self.orders = CartService(db), OrderService(db)
         self.staff, self.index = CatalogInventoryService(db), IndexService(db)
+        self.advisor = AdvisorService(db, self.search)
         self.sessions = {}
 
     def new_session(self, user):
@@ -90,6 +93,19 @@ def make_handler(app):
         if mode not in ('keyword', 'voice'):
             raise DomainError('INVALID_INPUT', 'Invalid search mode.')
         return app.search.search_text(str(body.get('query', '')), body.get('filters'), mode, body.get('method'))
+
+    @route('POST', '/api/advise')
+    def advise(h, q, body):
+        ctx = body.get('context')
+        return app.advisor.advise(body.get('need'), context=ctx if isinstance(ctx, list) else None)
+
+    @route('GET', '/api/compare')
+    def compare(h, q, body):
+        try:
+            ids = [int(x) for x in str(q.get('ids') or '').split(',') if x.strip()]
+        except ValueError:
+            raise DomainError('INVALID_INPUT', 'Invalid product ids.')
+        return app.advisor.compare(ids)
 
     @route('GET', '/api/search/status')
     def search_status(h, q, body):

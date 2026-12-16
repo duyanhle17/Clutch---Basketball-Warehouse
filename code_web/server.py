@@ -9,6 +9,7 @@ import sys
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+from clutch.advisor import load_env
 from clutch.controller import App, make_handler
 from clutch.db import Database
 from clutch.seed import seed
@@ -24,6 +25,7 @@ def build(db_path):
 
 
 def main():
+    load_env(ROOT / '.env.local')                  # NVIDIA_API_KEY for the advisor (gitignored file)
     db_path = os.environ.get('CLUTCH_DB', str(ROOT / 'clutch.sqlite3'))
     port = int(os.environ.get('PORT', '8000'))
     app = build(db_path)

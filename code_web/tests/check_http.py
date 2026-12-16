@@ -144,6 +144,16 @@ with tempfile.TemporaryDirectory() as tmp:
     _, r = call(shopper, 'POST', '/search/image', {'image': photo(target['image_url'])})
     ok(r['status'] == 'OK' and r['cards'][0]['id'] == target['product_id'], 'image search returns the closest product')
 
+    # advisor + compare (extra feature); CLUTCH_LLM=0 keeps the test offline: the rule-based picks answer
+    os.environ['CLUTCH_LLM'] = '0'
+    _, adv = call(shopper, 'POST', '/advise', {'need': 'hau ve san ngoai troi tam 2 trieu'})
+    cand = {c['id'] for c in adv['candidates']}
+    ok(adv['source'] == 'rules' and adv['picks'] and all(p['id'] in cand for p in adv['picks'])
+       and all(c['kind'] == 'SHOE' for c in adv['candidates']), 'advisor picks come from its shoe candidates')
+    code, cmp_ = call(shopper, 'GET', '/compare?ids=%d,%d' % (shoes[0]['id'], shoes[1]['id']))
+    ok(code == 200 and [d['id'] for d in cmp_['items']] == [shoes[0]['id'], shoes[1]['id']]
+       and call(shopper, 'GET', '/compare?ids=1,2,3,4,5')[0] == 400, 'compare returns the chosen shoes, at most 4')
+
     # stock race: 4 buyers, 1 pair left
     left_sku = shoe['skus'][1]['id']
     cur = call(staff, 'GET', '/products/%d' % shoes[0]['id'])[1]['skus'][1]

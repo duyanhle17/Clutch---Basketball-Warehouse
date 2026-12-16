@@ -26,6 +26,10 @@ Open **http://127.0.0.1:8000**. The first run creates `clutch.sqlite3` from the 
 | Customer (demo) | `demo` | `demo123` |
 | Staff | `staff` (page `#/staff`) | `clutch123` |
 
+## Shoe advisor and compare (extra, outside the 18 use cases)
+
+`#/compare` (menu *ADVISOR & COMPARE*): a chat where the customer describes how they play. The need goes through the same label reader as search, the shoes are re-ranked by cut, cushioning, court and the store review notes, and an LLM on NVIDIA NIM (`qwen/qwen4-35b-a3b`, change with `CLUTCH_LLM_MODEL`) picks 1–3 of the candidates and explains why. Put `NVIDIA_API_KEY=...` in `code_web/.env.local` (gitignored). Without a key, or if NIM fails, rule-based picks answer instead (`CLUTCH_LLM=0` forces this). Below the chat, a table compares 2–4 shoes, with a shoe picker in each column. Review notes come from `data/shoe_specs.json`: `python3 tools/crawl_details.py` (30 s between requests, per robots.txt), then `python3 tools/build_specs.py`.
+
 ## Architecture (matches Chapters 4–5)
 
 ```
