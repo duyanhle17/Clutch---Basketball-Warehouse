@@ -9,7 +9,7 @@ Số trang dưới đây là của bản v2 (file `Prepare.md` cũ dùng số tr
 |---|---|---|
 | Use case | Bảng UC mục 1.7, Hình 1.2 (tr. 11) | bảng ở mục 10 dưới đây |
 | Biểu đồ lớp phân tích, kế thừa | Hình 2.8 (tr. 30), Bảng 2.3 | `code_web/clutch/model.py` |
-| ORM | Mục 4.1, Hình 4.1–4.3 (tr. 58–60) | `code_web/clutch/repository.py` dòng 21 |
+| ORM class diagram, ORM | Mục 4.1, Hình 4.1–4.3 (tr. 58–60) | `code_web/clutch/repository.py` dòng 21 |
 | Data Model / ERD | Hình 4.4 (tr. 64) | `clutch_create.sql`, `code_web/clutch/db.py` |
 | Sinh DDL | Mục 4.4, Hình 4.5 (tr. 69) | `clutch_create.sql` |
 | Kiến trúc 3 lớp | Hình 5.1 (tr. 76), Bảng 5.2 | cả thư mục `code_web/` |
@@ -20,7 +20,7 @@ Chuỗi cả bài (khớp bảng đen của thầy):
 
 ```text
 Use case → Biểu đồ lớp PHÂN TÍCH (Hình 2.8, có kế thừa)
-        → ORM → Data Model / ERD (Hình 4.4) → DDL → DB          (bảng đen mục 2)
+        → ORM class diagram (Hình 4.1) → Data Model / ERD (Hình 4.4) → DDL → DB   (bảng đen mục 2)
         → Biểu đồ lớp THIẾT KẾ = lớp phân tích + method + lớp kỹ thuật (Hình 5.4)   (mục 3)
         → chia Layer (Hình 5.1) → sinh code                   (mục 4)
         → Code + Demo                                          (mục 5)
@@ -40,6 +40,37 @@ Use case → Biểu đồ lớp PHÂN TÍCH (Hình 2.8, có kế thừa)
 | Công nghệ | Không quan tâm (không có DB, HTTP) | Gắn với kiến trúc và công nghệ |
 
 Câu nói ngắn: *“Lớp phân tích mô tả thế giới nghiệp vụ; lớp thiết kế = lớp phân tích + method + các lớp kỹ thuật để chạy được.”* (Bảng đen ghi: *Class Design = Class Analysis + method*.)
+
+#### 1b. Còn ORM class diagram thì sao? Ba biểu đồ lớp khác nhau thế nào?
+
+Cả ba xuất phát từ **cùng 16 lớp nghiệp vụ**. Chỗ khác nhau là mỗi biểu đồ **thêm gì** và **dùng để làm gì**:
+
+| | Lớp phân tích | ORM class diagram | Lớp thiết kế |
+|---|---|---|---|
+| Hình trong báo cáo | Hình 2.8 (tr. 30) | Hình 4.1 (tr. 58) | Hình 5.4 (tr. 84) |
+| Gồm lớp nào | 16 entity | **Vẫn 16 entity đó** | 16 entity + Boundary, Control, Service, Repository |
+| Thêm gì so với phân tích | (gốc) | Stereotype **«ORM Persistable»**, khóa định danh, kiểu dữ liệu, chọn **Table per subclass** cho kế thừa | Method đầy đủ, các lớp kỹ thuật, mũi tên phụ thuộc |
+| Dùng để | Hiểu nghiệp vụ | **Sinh ra ERD / database** | **Sinh ra code** |
+| Đi tiếp thành | (ORM và thiết kế) | ERD (Hình 4.4) → DDL → DB | `controllers/`, `service.py`, `repository.py`… |
+
+```text
+                 Lớp phân tích (Hình 2.8)
+                 16 lớp nghiệp vụ, có kế thừa
+                  /                      \
+   + «ORM Persistable»            + method + UI/Controller/
+   + Table per subclass             Service/Repository
+            |                              |
+   ORM class diagram (Hình 4.1)    Lớp thiết kế (Hình 5.4)
+            |                              |
+   Synchronize → ERD → DDL → DB    Layer → sinh code
+     (nhánh DỮ LIỆU)                 (nhánh CODE)
+```
+
+Cách nói khi bảo vệ:
+
+- **ORM class diagram chính là biểu đồ lớp phân tích đã được “đánh dấu” để ánh xạ sang database.** Nó không thêm lớp mới. Ở Hình 4.3, VP lấy nó làm nguồn (tên *“Clutch - ORM Class Diagram”*) để đồng bộ sang ERD.
+- **Biểu đồ lớp thiết kế dùng để sinh code, không dùng để sinh database.** Các entity trong đó chỉ ghi tên và thao tác chính, vì thuộc tính đã có ở Bảng 2.3 và 4.2.
+- **Hai nhánh gặp nhau ở Repository.** Lớp Repository của biểu đồ thiết kế là chỗ code làm ánh xạ ORM: `_product_from_row` (`code_web/clutch/repository.py` dòng 21) đọc một dòng `product` + `shoe` rồi tạo đối tượng `Shoe`.
 
 ### 2. Từ Design class diagram sang Layer architecture thế nào?
 
@@ -68,7 +99,7 @@ Boundary–Control–Entity (BCE) trong biểu đồ thiết kế chính là MVC
 
 ### 4. Design class diagram có ORM không? Layer là gì? MVC là gì, hình ở đâu?
 
-- **ORM** không phải là “một loại biểu đồ lớp”. ORM là **bước ánh xạ** lớp entity → bảng. Trong bài, ORM làm trên các lớp entity của Hình 2.8 (gắn «ORM Persistable», Hình 4.1) để ra ERD. Trong biểu đồ thiết kế, phần làm ORM ở code là các lớp **Repository**: ví dụ `_product_from_row` ở `code_web/clutch/repository.py` dòng 21 đọc một dòng bảng rồi tạo đối tượng `Shoe` hoặc `Accessory`. Code không dùng framework ORM (Hibernate, SQLAlchemy); Repository tự viết SQL.
+- **ORM gắn với biểu đồ lớp phân tích (nhánh dữ liệu), không gắn với biểu đồ thiết kế.** ORM là **bước ánh xạ** lớp entity → bảng. Trong bài, ORM làm trên 16 lớp của Hình 2.8 (gắn «ORM Persistable») và kết quả là **ORM class diagram**, Hình 4.1, rồi từ đó sinh ERD (xem mục 1b). Trong biểu đồ thiết kế, phần làm ORM ở code là các lớp **Repository**: ví dụ `_product_from_row` ở `code_web/clutch/repository.py` dòng 21 đọc một dòng bảng rồi tạo đối tượng `Shoe` hoặc `Accessory`. Code không dùng framework ORM (Hibernate, SQLAlchemy); Repository tự viết SQL.
 - **Layer architecture**: đúng, là 3 tầng trong báo cáo: **Presentation – Application/Intelligence – Data**, Hình 5.1 trang 76, Bảng 5.2.
 - **MVC**: báo cáo **không có hình MVC riêng**. Nếu thầy hỏi, chỉ vào Hình 5.4 (lớp boundary/control/entity) và Hình 5.1, rồi nói theo bảng ở câu 3.
 - Khác nhau: Layer chia **cả hệ thống** theo chiều dọc (UI / xử lý / dữ liệu). MVC chia **cách xử lý một yêu cầu giao diện**. Hai cái dùng cùng lúc được: MVC nằm ở tầng Presentation + Controller của kiến trúc 3 lớp.
@@ -224,6 +255,7 @@ Là bước 4 trên bảng: sau khi đã xếp lớp thiết kế vào các tầ
 3. **Vì sao Product là abstract?** Không bán “Product chung chung”; sản phẩm thật luôn là Shoe hoặc Accessory.
 4. **Vì sao size/màu không thành lớp con?** Là biến thể bán hàng, nằm ở SKU (mỗi SKU có giá và tồn riêng).
 5. **Lớp phân tích khác lớp thiết kế 1 câu?** Phân tích = nghiệp vụ (WHAT); thiết kế = phân tích + method + lớp kỹ thuật (HOW).
+   - **ORM class diagram khác lớp phân tích thế nào?** Cùng 16 lớp, chỉ thêm «ORM Persistable», khóa, kiểu dữ liệu và Table per subclass để sinh ERD (Hình 4.1).
 6. **ORM là gì?** Ánh xạ lớp ↔ bảng, thuộc tính ↔ cột, quan hệ ↔ khóa ngoại.
 7. **Table per subclass là gì?** Bảng cha + một bảng mỗi lớp con; khóa bảng con vừa PK vừa FK tới bảng cha.
 8. **Data Model và ERD khác gì?** Data Model là nội dung (cấu trúc dữ liệu); ERD là hình vẽ của nó.
