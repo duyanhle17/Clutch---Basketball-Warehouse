@@ -11,7 +11,7 @@ Nguyên mẫu Clutch hiện thực một phần thiết kế ở Chương 4–5 
 | Tầng / nhóm lớp | Tệp | Nội dung |
 |---|---|---|
 | Presentation (Boundary) | `static/index.html`, `static/app.js`, `static/style.css` | Các màn hình Search, Product Detail, Cart, Checkout, Order Tracking, Account, Staff Administration; chỉ gọi máy chủ qua hàm `api()` |
-| Control | `clutch/controller.py` | Định tuyến HTTP, xác thực phiên, kiểm tra quyền Staff (`need_staff`) rồi gọi Service |
+| Control | `clutch/controller.py`, `clutch/controllers/` | `controller.py` đọc yêu cầu HTTP và phiên, rồi chuyển cho đúng Controller. Mỗi Controller một tệp: `SearchController` (UC-03 đến UC-05), `CartController` (UC-06, UC-07), `OrderController` (UC-08, UC-09), `StaffAdminController` (UC-10 đến UC-15, kiểm tra quyền bằng `need_staff`), `AuthController` (UC-01, UC-02), `AdvisorController` (bổ sung). Mỗi hàm xác thực, kiểm tra dữ liệu rồi gọi một thao tác Service |
 | Service | `clutch/service.py` | `SearchService`, `CartService`, `OrderService`, `CatalogInventoryService`, `IndexService`, `AuthService`: luật nghiệp vụ và ranh giới giao dịch |
 | Service (AI) | `clutch/text_search.py`, `clutch/label_model.py`, `clutch/image_search.py`, `clutch/speech.py` | Đọc nhãn từ câu hỏi, xếp hạng phần chữ, mã hóa ảnh, nhận dạng giọng nói |
 | Service (bổ sung) | `clutch/advisor.py` | `AdvisorService`: tư vấn chọn giày và so sánh, ngoài 18 use case |

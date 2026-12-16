@@ -1,19 +1,22 @@
-"""Controller layer: HTTP routes. Each endpoint authenticates the caller and calls one Service operation.
+"""HTTP entry of the Application layer: App builds the Services once and keeps the sessions;
+make_handler parses each request, then calls the Control class that owns its route.
 
-REST/JSON API (all under /api):
-  GET  /products?kind=SHOE|ACCESSORY       GET /products/<id>
-  POST /search {query, mode, filters, method?}  GET /search/status      POST /search/image {image: base64 JPEG/PNG/WebP, filters}
-  POST /search/voice {audio: base64 16-bit WAV} -> transcript to confirm (UC-05.2)
-  GET  /cart   POST /cart/items {sku_id, quantity}   PUT /cart/items {sku_id, quantity}
-  POST /orders {request_id, delivery, accepted_total}  POST /orders/track {code, phone}   GET /orders/mine
-  POST /auth/register  POST /auth/login  POST /auth/staff-login  POST /auth/logout  GET /auth/me
-  Staff: GET /staff/products  GET /staff/history  PATCH /staff/products/<id>/description
-         PATCH /staff/skus/<id>/price  PATCH /staff/skus/<id>/quantity
-         GET /staff/index/images  POST /staff/index  POST /staff/index/restore
-  Extra (outside the 18 UCs): POST /advise {need}   GET /compare?ids=1,2,3
+The Control classes of Figure 5.4 are in clutch/controllers/, one file each:
+  SearchController      GET /products?kind=SHOE|ACCESSORY  GET /products/<id>
+                        POST /search {query, mode, filters, method?}  GET /search/status
+                        POST /search/voice {audio: base64 16-bit WAV} -> transcript to confirm (UC-05.2)
+                        POST /search/image {image: base64 JPEG/PNG/WebP, filters}
+  CartController        GET /cart   POST /cart/items {sku_id, quantity}   PUT /cart/items {sku_id, quantity}
+  OrderController       POST /orders {request_id, delivery, accepted_total}  POST /orders/track {code, phone}
+                        GET /orders/mine
+  StaffAdminController  POST /auth/staff-login  GET /staff/products  GET /staff/history
+                        PATCH /staff/products/<id>/description  PATCH /staff/skus/<id>/price
+                        PATCH /staff/skus/<id>/quantity  GET /staff/index/images  POST /staff/index
+                        POST /staff/index/restore
+  AuthController        POST /auth/register  POST /auth/login  POST /auth/logout  GET /auth/me
+  AdvisorController     extra, outside the 18 UCs: POST /advise {need}  GET /advise/status  GET /compare?ids=1,2,3
+All paths are under /api.
 """
-import base64
-import binascii
 import json
 import os
 import mimetypes
@@ -28,6 +31,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .advisor import AdvisorService
 from . import techlog
+from .controllers import CONTROLLERS
 from .model import DomainError
 from .text_search import TextSearchEngine
 from .service import (AuthService, CartService, CatalogInventoryService, CatalogService, IndexService,
@@ -95,183 +99,10 @@ class App:
 
 
 def make_handler(app):
-    routes = []
-
-    def route(method, pattern):
-        def deco(fn):
-            routes.append((method, re.compile('^' + pattern + '$'), fn))
-            return fn
-        return deco
-
-    def need_staff(h):
-        u = h.user
-        if not u or u['role'] != 'staff':
-            raise DomainError('FORBIDDEN', 'Staff login required.', 403)
-        return u
-
-    # ---------------- catalogue and search
-    @route('GET', '/api/products')
-    def products(h, q, body):
-        return app.catalog.list(q.get('kind'))
-
-    @route('GET', r'/api/products/(\d+)')
-    def product(h, q, body, pid):
-        return app.catalog.detail(int(pid))
-
-    @route('POST', '/api/search')
-    def search(h, q, body):
-        mode = body.get('mode', 'keyword')
-        if mode not in ('keyword', 'voice'):
-            raise DomainError('INVALID_INPUT', 'Invalid search mode.')
-        return app.search.search_text(str(body.get('query', '')), body.get('filters'), mode, body.get('method'))
-
-    @route('POST', '/api/advise')
-    def advise(h, q, body):
-        ctx = body.get('context')
-        return app.advisor.advise(body.get('need'), context=ctx if isinstance(ctx, list) else None)
-
-    @route('GET', '/api/advise/status')
-    def advise_status(h, q, body):
-        return app.advisor.status()
-
-    @route('GET', '/api/compare')
-    def compare(h, q, body):
-        try:
-            ids = [int(x) for x in str(q.get('ids') or '').split(',') if x.strip()]
-        except ValueError:
-            raise DomainError('INVALID_INPUT', 'Invalid product ids.')
-        return app.advisor.compare(ids)
-
-    @route('GET', '/api/search/status')
-    def search_status(h, q, body):
-        return app.text_engine.status()
-
-    @route('POST', '/api/search/voice')
-    def search_voice(h, q, body):
-        try:
-            raw = base64.b64decode(str(body.get('audio') or '').split(',', 1)[-1], validate=True)
-        except (ValueError, binascii.Error):
-            raise DomainError('INVALID_INPUT', 'The recording could not be read.')
-        return app.search.transcribe(raw)
-
-    @route('POST', '/api/search/image')
-    def search_image(h, q, body):
-        data = str(body.get('image') or '')
-        if data.startswith('data:'):
-            data = data.split(',', 1)[-1]
-        try:
-            raw = base64.b64decode(data, validate=True)
-        except (ValueError, binascii.Error):
-            raise DomainError('INVALID_INPUT', 'The image could not be read.')
-        return app.search.search_image(raw, body.get('filters'))
-
-    # ---------------- cart and order
-    @route('GET', '/api/cart')
-    def cart(h, q, body):
-        return app.cart.view(h.cart_ref, h.customer_id)
-
-    @route('POST', '/api/cart/items')
-    def cart_add(h, q, body):
-        return app.cart.set_item(h.cart_ref, h.customer_id, body.get('sku_id'), body.get('quantity'), add=True)
-
-    @route('PUT', '/api/cart/items')
-    def cart_set(h, q, body):
-        return app.cart.set_item(h.cart_ref, h.customer_id, body.get('sku_id'), body.get('quantity'), add=False)
-
-    @route('POST', '/api/orders')
-    def place_order(h, q, body):
-        return app.orders.place_order(h.cart_ref, h.customer_id, body.get('request_id'), body.get('delivery'),
-                                      body.get('accepted_total'))
-
-    @route('POST', '/api/orders/track')
-    def track(h, q, body):
-        # code and phone come in the body, never in the URL (UC-09); repeated wrong lookups are limited (A4)
-        who = h.client_address[0]
-        if not app.track_allowed(who):
-            raise DomainError('TOO_MANY_ATTEMPTS', 'Too many lookups. Please wait a few minutes and try again.', 429)
-        try:
-            return app.orders.track(str(body.get('code') or ''), str(body.get('phone') or ''))
-        except DomainError as e:
-            if e.code == 'NOT_FOUND':
-                app.track_fails.setdefault(who, []).append(time.time())
-            raise
-
-    @route('GET', '/api/orders/mine')
-    def my_orders(h, q, body):
-        if not h.customer_id:
-            raise DomainError('AUTH_REQUIRED', 'Please log in.', 401)
-        return app.orders.my_orders(h.customer_id)
-
-    # ---------------- accounts
-    @route('GET', '/api/auth/me')
-    def me(h, q, body):
-        return {'user': h.user}
-
-    @route('POST', '/api/auth/register')
-    def register(h, q, body):
-        user = app.auth.register(str(body.get('login', '')), str(body.get('password', '')), str(body.get('name', '')),
-                                 str(body.get('phone', '')), body.get('email'))
-        h.set_cookie('session', app.new_session(user))
-        return {'user': user}
-
-    @route('POST', '/api/auth/login')
-    def login(h, q, body):
-        user = app.auth.login(str(body.get('login', '')), str(body.get('password', '')), 'customer')
-        h.set_cookie('session', app.new_session(user))
-        return {'user': user}
-
-    @route('POST', '/api/auth/staff-login')
-    def staff_login(h, q, body):
-        user = app.auth.login(str(body.get('login', '')), str(body.get('password', '')), 'staff')
-        h.set_cookie('session', app.new_session(user))
-        return {'user': user}
-
-    @route('POST', '/api/auth/logout')
-    def logout(h, q, body):
-        app.sessions.pop(h.cookie('session') or '', None)
-        h.set_cookie('session', '', expire=True)
-        return {'ok': True}
-
-    # ---------------- staff
-    @route('GET', '/api/staff/products')
-    def staff_products(h, q, body):
-        need_staff(h)
-        return app.staff.list()
-
-    @route('GET', '/api/staff/history')
-    def staff_history(h, q, body):
-        need_staff(h)
-        return app.staff.history()
-
-    @route('PATCH', r'/api/staff/products/(\d+)/description')
-    def change_description(h, q, body, pid):
-        u = need_staff(h)
-        return app.staff.change_description(u['id'], pid, body.get('description'), body.get('updated_at'))
-
-    @route('PATCH', r'/api/staff/skus/(\d+)/price')
-    def change_price(h, q, body, sid):
-        u = need_staff(h)
-        return app.staff.change_price(u['id'], sid, body.get('price'), body.get('version'))
-
-    @route('PATCH', r'/api/staff/skus/(\d+)/quantity')
-    def change_quantity(h, q, body, sid):
-        u = need_staff(h)
-        return app.staff.adjust_quantity(u['id'], sid, body.get('delta'), body.get('reason'), body.get('version'))
-
-    @route('GET', '/api/staff/index/images')
-    def index_images(h, q, body):
-        need_staff(h)
-        return app.index.images()
-
-    @route('POST', '/api/staff/index')
-    def index_rebuild(h, q, body):
-        need_staff(h)
-        return app.index.rebuild()
-
-    @route('POST', '/api/staff/index/restore')
-    def index_restore(h, q, body):
-        need_staff(h)
-        return app.index.restore()
+    """Front controller: one HTTP handler that sends each /api request to the method of the Control
+    class (clutch/controllers/) whose route matches."""
+    routes = [(m, re.compile('^' + pattern + '$'), fn)
+              for controller in CONTROLLERS for m, pattern, fn in controller(app).routes()]
 
     class Handler(BaseHTTPRequestHandler):
         server_version = 'Clutch/2.0'

@@ -34,7 +34,8 @@ Open **http://127.0.0.1:8000**. The first run creates `clutch.sqlite3` from the 
 
 ```
 server.py                 start-up, builds the App
-clutch/controller.py      Controller: REST/JSON routes, authentication, session and cart cookies
+clutch/controller.py      front controller: parses HTTP, session and cart cookies, sends each route to a Controller
+clutch/controllers/       Controllers of Figure 5.4, one file each: Search, Cart, Order, StaffAdmin, Auth (+ Advisor, extra)
 clutch/service.py         Service: Auth, Catalog, Search (+ranking), Cart, Order, CatalogInventory, Index
 clutch/repository.py      Repository: User, Product (table per subclass), Cart, Order, Inventory, ChangeLog, Embedding
 clutch/model.py           Entities: User/Customer/Staff, Product/Shoe/Accessory (get_specification), SKU, DomainError
@@ -53,7 +54,7 @@ static/                   user interface (index.html, style.css, app.js) and pro
   - Image: JPEG/PNG/WebP up to 5 MB and 20 MP. The server encodes it with the fine-tuned DINOv2-small plus a 64-bin colour histogram (`dino-ft+hist`, 448 numbers) and compares it by cosine with `image_embedding`. Staff press **Rebuild image index** after a new database; the previous index is saved first (`data/index_backup/`, last 2 kept) and **Restore previous index** brings it back.
   - Every search and advisor request writes one line (path, status, time, model versions; never the query, photo or phone) to `data/logs/tech-YYYYMMDD.log`, kept 7 days.
 
-Main API: `GET /api/products`, `POST /api/search`, `POST /api/search/image`, `GET|POST|PUT /api/cart[/items]`, `POST /api/orders`, `POST /api/orders/track` (code and phone in the body; 5 failed lookups per 10 minutes), `POST /api/auth/*`, `/api/staff/*` (see the top of `clutch/controller.py`).
+Main API: `GET /api/products`, `POST /api/search`, `POST /api/search/image`, `GET|POST|PUT /api/cart[/items]`, `POST /api/orders`, `POST /api/orders/track` (code and phone in the body; 5 failed lookups per 10 minutes), `POST /api/auth/*`, `/api/staff/*` (listed at the top of `clutch/controller.py`).
 
 ## Tests
 
