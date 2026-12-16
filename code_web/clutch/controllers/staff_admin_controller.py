@@ -39,7 +39,7 @@ class StaffAdminController(Controller):
         return self.app.staff.change_description(u['id'], pid, body.get('description'), body.get('updated_at'))
 
     @route('PATCH', r'/api/staff/skus/(\d+)/quantity')
-    def change_quantity(self, h, q, body, sid):
+    def adjust_quantity(self, h, q, body, sid):
         """UC-14 Change Quantity."""
         u = self.need_staff(h)
         return self.app.staff.adjust_quantity(u['id'], sid, body.get('delta'), body.get('reason'), body.get('version'))

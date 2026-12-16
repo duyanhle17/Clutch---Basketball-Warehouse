@@ -169,7 +169,7 @@ Mỗi UC đi qua 4 chỗ: **giao diện (app.js) → Controller (`clutch/control
 | UC-10 | Staff Login | `staff()` dòng 517 | `StaffAdminController.staff_login` | `AuthService.login` dòng 60 |
 | UC-11, 12 | View list / detail | `staff()` dòng 517 | `StaffAdminController.list_products` | `CatalogInventoryService.list` dòng 470 |
 | UC-13 | Change Description | `staff()` | `StaffAdminController.change_description` | `CatalogInventoryService.change_description` dòng 474 |
-| UC-14 | Change Quantity | `staff()` | `StaffAdminController.change_quantity` | `CatalogInventoryService.adjust_quantity` dòng 508 |
+| UC-14 | Change Quantity | `staff()` | `StaffAdminController.adjust_quantity` | `CatalogInventoryService.adjust_quantity` dòng 508 |
 | UC-15 | Change Price | `staff()` | `StaffAdminController.change_price` | `CatalogInventoryService.change_price` dòng 496 |
 
 Thêm (ngoài 18 UC): Advisor & Compare (`AdvisorController`, `advisor.py`).
