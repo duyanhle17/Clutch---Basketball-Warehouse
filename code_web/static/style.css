@@ -472,3 +472,9 @@ footer{background:#151513;color:#e9e8e2;padding:70px var(--pad) 26px}
 .account .order-total{font-size:27px}
 .account .order-delivery dd{font-size:18px;font-weight:700}
 @media (max-width:700px){.account .order-item{grid-template-columns:80px 1fr}.account .order-img{width:80px;height:80px}.account .order-code{font-size:34px}.account .acc-stats b{font-size:30px}}
+
+.understood i{font-style:normal;display:inline-block;border:1px solid currentColor;border-radius:999px;padding:1px 8px;margin:4px 4px 0 0;font-size:11px;letter-spacing:.04em}
+.card h3 .cw{display:block;font-weight:500;font-size:.85em;opacity:.7;margin-top:2px}
+.pdp>*{min-width:0}
+.thumbs img{width:100%;height:100%;object-fit:cover}
+.card .why{font-size:11px;letter-spacing:.04em;opacity:.65;margin-top:4px;text-transform:uppercase}

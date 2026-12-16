@@ -3,13 +3,16 @@ import re
 import secrets
 import time
 import unicodedata
+from pathlib import Path
 
-from .model import DomainError, User, Customer, cosine_similarity
+from .speech import SpeechError, get_recognizer, read_wav
+from .image_search import LOW_RELEVANCE, ImageError, get_encoder, load_image
+from .model import DomainError, User, Customer
+from .text_search import QueryService, TextSearchEngine, colour_tokens
 from .repository import (CartRepository, ChangeLogRepository, EmbeddingRepository, InventoryRepository,
                          OrderRepository, ProductRepository, UserRepository)
 
-IMAGE_MODEL_VERSION = 'color-hist-4x4x4-v1'   # baseline image encoder, computed in the browser
-IMAGE_DIM = 64
+STATIC_DIR = Path(__file__).resolve().parent.parent / 'static'
 
 
 def now():
@@ -84,8 +87,10 @@ class CatalogService:
 class SearchService:
     """Search Service + Ranking Service: retrieve candidates, then filter by the current catalogue."""
 
-    def __init__(self, db):
+    def __init__(self, db, text_engine=None):
         self.db, self.products, self.embeddings = db, ProductRepository(), EmbeddingRepository()
+        self.text_engine = text_engine or TextSearchEngine(load_model=False)
+        self.default_method = 'hybrid'
 
     @staticmethod
     def _filters(f):
@@ -117,63 +122,223 @@ class SearchService:
                 continue
             d = p.to_dict(with_skus=False)
             d['matching_sku_ids'] = [s.sku_id for s in skus]
+            d['matching_colours'] = list(dict.fromkeys(s.color for s in skus))
             d['score'] = round(scores[p.product_id], 4)
             result.append(d)
         result.sort(key=lambda d: (-d['score'], d['id']))
         return result[:limit]
 
-    def search_text(self, query, filters=None, mode='keyword'):
-        f = self._filters(filters)
-        q = normalize(query)
-        if len(q) > 200:
+    # label -> weight: the model and the price matter most, then brand, then colour, size and cut
+    LABEL_WEIGHTS = {'model': 5, 'price': 4, 'brand': 3, 'colour': 2, 'size': 2, 'cut': 2, 'court': 1}
+    CORE_LABELS = ('model', 'price')
+    LABEL_NAMES = {'model': 'model', 'price': 'price', 'brand': 'brand', 'colour': 'colour', 'size': 'size',
+                   'cut': 'cut', 'court': 'court'}
+
+    @staticmethod
+    def _size_fit(skus, want):
+        """1 = the size is in stock, 0.5 = half a size away is in stock (still wearable), 0 = no."""
+        if any(s.size == want and s.available_quantity > 0 for s in skus):
+            return 1.0
+        try:
+            w = float(want)
+            if any(abs(float(s.size) - w) <= 0.5 and s.available_quantity > 0 for s in skus):
+                return 0.5
+        except ValueError:
+            pass
+        return 0.0
+
+    def _labels(self, q):
+        labels = []
+        if q.model_asked:
+            labels.append('model')
+        if q.max_price or q.min_price:
+            labels.append('price')
+        for name in ('brand', 'cut', 'court', 'size'):
+            if getattr(q, name):
+                labels.append(name)
+        if q.colours:
+            labels.append('colour')
+        return labels
+
+    def _check(self, label, q, p, colour, skus):
+        if label == 'model':
+            return 1.0 if p.product_id in q.model_ids else 0.0
+        if label == 'brand':
+            return 1.0 if p.brand == q.brand else 0.0
+        if label == 'cut':
+            return 1.0 if getattr(p, 'cut', None) == q.cut else 0.0
+        if label == 'court':
+            return 1.0 if getattr(p, 'court_type', None) in (q.court, 'BOTH') else 0.0
+        if label == 'colour':
+            return 1.0 if colour_tokens([colour]) & set(q.colours) else 0.0
+        if label == 'size':
+            return self._size_fit(skus, q.size)
+        if label == 'price':
+            prices = [s.current_price for s in skus]
+            ok = (not q.max_price or min(prices) <= q.max_price) and (not q.min_price or max(prices) >= q.min_price)
+            return 1.0 if ok else 0.0
+        return 0.0
+
+    def search_text(self, query, filters=None, mode='keyword', method=None):
+        """UC-05.1: query -> labels (Query Service) -> label matching per product-colourway.
+
+        Matching rule for n labels read from the query (kind = shoe/accessory is always a hard filter):
+          n = 1 or 2  every label must match
+          n >= 3      at least n - 1 labels must match (one may miss), but the missing one is never
+                      the model or the price: those two have priority and always have to match
+        Cards are ranked by the weighted labels they match (model > price > brand > colour = size = cut),
+        a size half a step away counts half. Words that are not labels ("êm", "nhẹ") go to the text
+        retriever (keyword / TF-IDF / embedding), which ranks when there is no label and breaks ties otherwise.
+        """
+        if len(query or '') > 200:
             raise DomainError('INVALID_INPUT', 'Query is too long.')
+        method = method or self.default_method
+        if method not in ('keyword', 'tfidf', 'semantic', 'hybrid'):
+            raise DomainError('INVALID_INPUT', 'Unknown search method.')
+        t0 = time.perf_counter()
         with self.db.read() as c:
             products = self.products.find_all(c)
-        tokens = q.split()
-        scores = {}
-        for p in products:
-            fields = {'name': normalize(p.name), 'brand': normalize(p.brand),
-                      'spec': normalize(' '.join(str(v) for _, v in p.get_specification() if v)),
-                      'colors': normalize(' '.join(s.color for s in p.skus)), 'desc': normalize(p.description)}
-            weights = {'name': 3, 'brand': 2, 'spec': 1.5, 'colors': 1.5, 'desc': 1}
-            words = {k: v.split() for k, v in fields.items()}
+        self.text_engine.ensure_index(products)
+        q, reader = self.text_engine.understand(query or '')
+        return self.search_labels(q, filters, mode, method, query, reader, products, t0)
 
-            def hit(t, k):
-                return any(w == t or (len(t) >= 3 and w.startswith(t)) for w in words[k])
-
-            score = sum(weights[k] * hit(t, k) for t in tokens for k in fields)
-            for a, b in zip(tokens, tokens[1:]):            # phrase bonus, e.g. "co cao"
-                phrase = a + ' ' + b
-                score += sum(2 * weights[k] for k in fields if phrase in fields[k])
-            if not tokens or score > 0:
-                scores[p.product_id] = score / max(len(tokens), 1)
-        items = self._rank([p for p in products if p.product_id in scores], scores, f)
-        status = 'OK' if items else 'EMPTY'
-        return {'status': status, 'mode': mode, 'query': query, 'items': items}
-
-    def search_image(self, vector, model_version, filters=None, k=12, threshold=0.55):
+    def search_labels(self, q, filters=None, mode='keyword', method='hybrid', query='', reader='labels',
+                      products=None, t0=None):
+        """Label matching shared by text search and "photo -> labels" search (a ParsedQuery in, cards out)."""
+        t0 = t0 or time.perf_counter()
         f = self._filters(filters)
-        if model_version != IMAGE_MODEL_VERSION:
-            raise DomainError('INDEX_MISMATCH', 'The image encoder version does not match the index.')
-        if not isinstance(vector, list) or len(vector) != IMAGE_DIM or \
-                not all(isinstance(x, (int, float)) and x == x and abs(x) < 1e6 for x in vector):
-            raise DomainError('INVALID_INPUT', 'Invalid image vector.')
+        if products is None:
+            with self.db.read() as c:
+                products = self.products.find_all(c)
+            self.text_engine.ensure_index(products)
+        labels = self._labels(q)
+        need = len(labels) if len(labels) <= 2 else len(labels) - 1
+        free = q.free_text
+        scores, engine = self.text_engine.score(free, method, query)
+        if free and labels and not any(scores.values()):
+            free, engine = '', engine + ' (extra words ignored: no match)'
+        kind = f['kind'] or q.kind
+        cards = []
+        for p in products:
+            if kind and p.KIND != kind:
+                continue
+            if q.acc_type and getattr(p, 'accessory_type', None) != q.acc_type:
+                continue
+            text = scores.get(p.product_id, 0.0) if free else 0.0
+            if free and not labels and text <= 0:
+                continue                                    # no label and the retriever found nothing
+            for colour in dict.fromkeys(s.color for s in p.skus):
+                skus = self._matching_skus(p, {**f, 'size': f['size'], 'max_price': f['max_price']})
+                skus = [s for s in skus if s.color == colour]
+                if not skus:
+                    continue                                # the customer's own filters exclude it
+                values = {lab: self._check(lab, q, p, colour, skus) for lab in labels}
+                matched = [lab for lab, v in values.items() if v > 0]
+                if len(matched) < need or any(values[lab] == 0 for lab in self.CORE_LABELS if lab in values):
+                    continue
+                weight = sum(self.LABEL_WEIGHTS[lab] * v for lab, v in values.items())
+                cards.append({'id': p.product_id, 'color': colour, 'matched': matched,
+                              'missed': [lab for lab in labels if lab not in matched],
+                              'near_size': values.get('size') == 0.5,
+                              'score': round(weight + text, 4), '_sort': (len(matched), weight, text)})
+        cards.sort(key=lambda c: (tuple(-x for x in c['_sort']), c['id']))
+        cards = cards[:150]
+        by_id = {p.product_id: p for p in products}
+        items, seen = [], {}
+        for c in cards:
+            c.pop('_sort')
+            if c['id'] not in seen:
+                d = by_id[c['id']].to_dict(with_skus=False)
+                d['matching_colours'], d['score'] = [], c['score']
+                seen[c['id']] = d
+                items.append(d)
+            seen[c['id']]['matching_colours'].append(c['color'])
+        ms = round((time.perf_counter() - t0) * 1000, 1)
+        out = {'status': 'OK' if cards else 'EMPTY', 'mode': mode, 'query': query, 'items': items, 'cards': cards,
+               'labels': labels, 'need': need, 'engine': engine if (free or not labels) else 'labels',
+               'understood': q.understood(), 'label_reader': reader, 'free_text': free, 'took_ms': ms}
+        if not cards and len(labels) >= 2:
+            out['message'] = (f'No product matches {"all" if need == len(labels) else f"at least {need} of the"} '
+                              f'{len(labels)} conditions you gave.')
+        return out
+
+    def transcribe(self, data, model=None):
+        """UC-05.2 step 1: recording -> transcript for the customer to edit. Never searches by itself."""
+        try:
+            samples = read_wav(data)
+        except SpeechError as e:
+            raise DomainError(e.code, e.message)
+        rec = get_recognizer(model)
         with self.db.read() as c:
-            index = self.embeddings.find_by_model_version(c, model_version)
-            if not index:
-                return {'status': 'NEEDS_TEXT', 'mode': 'image', 'items': [],
-                        'message': 'The image index has not been built yet. Staff need to build it; please search by text for now.'}
-            best = {}
-            for _image_id, product_id, v in index:
-                s = cosine_similarity(vector, v)
-                best[product_id] = max(best.get(product_id, -1), s)
-            top = sorted(best, key=best.get, reverse=True)[:k]
-            products = self.products.find_current(c, top)
-        items = self._rank(products, best, f, limit=k)
-        if not items:
-            return {'status': 'EMPTY', 'mode': 'image', 'items': []}
-        status = 'OK' if items[0]['score'] >= threshold else 'LOW_RELEVANCE'
-        return {'status': status, 'mode': 'image', 'items': items}
+            products = self.products.find_all(c)
+        sig = tuple((p.product_id, p.name) for p in products)
+        if getattr(rec, '_vocab_sig', None) != sig:     # shop words as Whisper prompt (WER 0.42 -> 0.29)
+            rec.set_vocabulary(products)
+            rec._vocab_sig = sig
+        try:
+            text, ms = rec.transcribe(samples)
+        except Exception:
+            return {'status': 'TEMPORARY_ERROR', 'transcript': '', 'model': rec.name,
+                    'message': 'Speech recognition is not available right now. Please type your search.'}
+        if not text:
+            return {'status': 'NEEDS_TEXT', 'transcript': '', 'model': rec.name, 'took_ms': round(ms),
+                    'message': 'No speech was recognised. Please try again or type your search.'}
+        return {'status': 'OK', 'transcript': text, 'model': rec.name, 'took_ms': round(ms),
+                'seconds': round(len(samples) / 16000, 1)}
+
+    def search_image(self, data, filters=None, k=12, encoder=None):
+        """UC-05.3: photo -> checks -> encoder (same model_version as the index) -> cosine -> top-k
+        product-colourways, re-read from the current catalogue and filtered like text search."""
+        t0 = time.perf_counter()
+        f = self._filters(filters)
+        enc = get_encoder(encoder)
+        try:
+            img = load_image(data)
+        except ImageError as e:
+            raise DomainError(e.code, e.message)
+        with self.db.read() as c:
+            index = self.embeddings.find_index(c, enc.version)
+        if not index:
+            return {'status': 'NEEDS_TEXT', 'mode': 'image', 'items': [], 'cards': [], 'model_version': enc.version,
+                    'message': 'The image index has not been built yet. Staff need to build it; please search by text for now.'}
+        try:
+            q = enc.encode([img])[0]
+        except Exception:
+            return {'status': 'TEMPORARY_ERROR', 'mode': 'image', 'items': [], 'cards': [],
+                    'message': 'The image model is not available right now. Please search by text.'}
+        if any(len(v) != len(q) for _i, _p, _o, v in index):
+            raise DomainError('INDEX_MISMATCH', 'The image index was built with another encoder. Staff need to rebuild it.')
+        best = {}                                       # (product, photo order) -> best cosine
+        for _image_id, pid, order, v in index:
+            s = sum(x * y for x, y in zip(q, v))
+            if s > best.get((pid, order), -2):
+                best[(pid, order)] = s
+        with self.db.read() as c:
+            products = {p.product_id: p for p in self.products.find_current(c, list({pid for pid, _o in best}))}
+        cards = []
+        for (pid, order), s in sorted(best.items(), key=lambda kv: -kv[1]):
+            p = products.get(pid)
+            if not p or (f['kind'] and p.KIND != f['kind']):
+                continue                                # not on sale any more, or filtered out
+            colours = list(dict.fromkeys(x.color for x in p.skus))
+            colour = colours[order] if order < len(colours) else colours[0]
+            if not [x for x in self._matching_skus(p, f) if x.color == colour]:
+                continue
+            if any(c['id'] == pid and c['color'] == colour for c in cards):
+                continue                                # several photos of one colourway: keep the best
+            cards.append({'id': pid, 'color': colour, 'score': round(s, 4), 'matched': [], 'missed': [], 'near_size': False})
+            if len(cards) >= k:
+                break
+        items, seen = [], set()
+        for c in cards:
+            if c['id'] not in seen:
+                seen.add(c['id'])
+                d = products[c['id']].to_dict(with_skus=False)
+                d['score'] = c['score']
+                items.append(d)
+        status = 'EMPTY' if not cards else ('OK' if cards[0]['score'] >= LOW_RELEVANCE.get(enc.name, 0.5) else 'LOW_RELEVANCE')
+        return {'status': status, 'mode': 'image', 'items': items, 'cards': cards, 'model_version': enc.version,
+                'took_ms': round((time.perf_counter() - t0) * 1000, 1)}
 
 
 class CartService:
@@ -334,27 +499,40 @@ class CatalogInventoryService:
 
 
 class IndexService:
-    """Index Builder: stores catalogue image vectors produced by the same encoder as the queries."""
+    """Index Builder: encodes every catalogue photo with the active encoder into image_embedding."""
 
     def __init__(self, db):
         self.db, self.embeddings = db, EmbeddingRepository()
 
-    def images(self):
+    def images(self, encoder=None):
+        enc = get_encoder(encoder)
         with self.db.read() as c:
-            return {'images': self.embeddings.images(c), 'model_version': IMAGE_MODEL_VERSION,
-                    'indexed': self.embeddings.count(c, IMAGE_MODEL_VERSION)}
+            return {'images': self.embeddings.images(c), 'model_version': enc.version,
+                    'indexed': self.embeddings.count(c, enc.version)}
 
-    def rebuild(self, vectors, model_version):
-        if model_version != IMAGE_MODEL_VERSION:
-            raise DomainError('INDEX_MISMATCH', 'Encoder version does not match.')
-        if not isinstance(vectors, list) or not vectors:
-            raise DomainError('INVALID_INPUT', 'No vectors were sent.')
+    def rebuild(self, encoder=None, batch=16):
+        from .image_search import flatten
+        from PIL import Image
+        enc = get_encoder(encoder)
+        t0 = time.perf_counter()
+        with self.db.read() as c:
+            images = self.embeddings.images(c)
+        vectors, skipped = [], 0
+        for i in range(0, len(images), batch):
+            chunk, pics = images[i:i + batch], []
+            for im in chunk:
+                path = STATIC_DIR / im['image_url'].lstrip('/')
+                try:
+                    pics.append(flatten(Image.open(path)))
+                except Exception:
+                    pics.append(None)
+            ok = [(im, p) for im, p in zip(chunk, pics) if p is not None]
+            skipped += len(chunk) - len(ok)
+            for (im, _p), v in zip(ok, enc.encode([p for _im, p in ok]) if ok else []):
+                vectors.append((im['image_id'], v))
         index_version = 'idx-' + time.strftime('%Y%m%d%H%M%S')
-        with self.db.transaction() as c:
-            known = {i['image_id'] for i in self.embeddings.images(c)}
-            for item in vectors:
-                v = item.get('vector')
-                if item.get('image_id') not in known or not isinstance(v, list) or len(v) != IMAGE_DIM:
-                    raise DomainError('INVALID_INPUT', 'Invalid vector or image id.')
-                self.embeddings.upsert(c, item['image_id'], [float(x) for x in v], model_version, index_version, now())
-        return {'indexed': len(vectors), 'index_version': index_version}
+        with self.db.transaction() as c:                 # the new index replaces the old one in one commit
+            for image_id, v in vectors:
+                self.embeddings.upsert(c, image_id, [round(x, 6) for x in v], enc.version, index_version, now())
+        return {'indexed': len(vectors), 'skipped': skipped, 'index_version': index_version,
+                'model_version': enc.version, 'seconds': round(time.perf_counter() - t0, 1)}

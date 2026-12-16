@@ -4,9 +4,11 @@ Covers the verification scenarios of Tables 2.10 and 5.8: inheritance mapping, s
 cart merge, order transaction, repeated request, price change, stock race, tracking,
 staff authorisation, version conflicts, history and image index.
 """
+import base64
 import concurrent.futures
 import http.cookiejar
 import json
+import os
 import sqlite3
 import sys
 import tempfile
@@ -17,6 +19,9 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+os.environ['CLUTCH_SEED'] = 'sample'      # fixed stock of the built-in sample
+os.environ['CLUTCH_AI'] = '0'             # lexical search only: fast and deterministic
+os.environ['CLUTCH_IMAGE_MODEL'] = 'color-hist-v2'   # image checks without downloading a model
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server  # noqa: E402
 from clutch.controller import make_handler  # noqa: E402
@@ -72,10 +77,20 @@ with tempfile.TemporaryDirectory() as tmp:
     ok(all(i['kind'] == 'ACCESSORY' for i in r['items']), 'kind filter is a hard filter')
     _, r = call(shopper, 'POST', '/search', {'query': 'zzzz', 'filters': {}})
     ok(r['status'] == 'EMPTY', 'no match returns EMPTY')
-    _, r = call(shopper, 'POST', '/search/image', {'vector': [0.125] * 64, 'model_version': 'color-hist-4x4x4-v1'})
+    static = Path(__file__).resolve().parents[1] / 'static'
+    photo = lambda url: base64.b64encode((static / url.lstrip('/')).read_bytes()).decode()
+    import io, wave
+    buf = io.BytesIO()
+    with wave.open(buf, 'wb') as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000), w.writeframes(b'\x00\x00' * 16000)
+    _, r = call(shopper, 'POST', '/search/voice', {'audio': base64.b64encode(buf.getvalue()).decode()})
+    ok(r['status'] == 'NEEDS_TEXT' and r['transcript'] == '', 'a silent recording asks the customer to type')
+    ok(call(shopper, 'POST', '/search/voice', {'audio': base64.b64encode(b'RIFF not audio').decode()})[1]['code']
+       == 'INVALID_INPUT', 'a file that is not a WAV recording is refused')
+    _, r = call(shopper, 'POST', '/search/image', {'image': photo('/img/shoe_1.jpg')})
     ok(r['status'] == 'NEEDS_TEXT', 'image search without index asks for text')
-    ok(call(shopper, 'POST', '/search/image', {'vector': [1] * 64, 'model_version': 'other'})[1]['code'] == 'INDEX_MISMATCH',
-       'vectors of another model version are refused')
+    ok(call(shopper, 'POST', '/search/image', {'image': base64.b64encode(b'not an image at all').decode()})[1]['code']
+       == 'INVALID_INPUT', 'a file that is not an image is refused before any model runs')
 
     sku = shoe['skus'][0]
     sock_sku = sock['skus'][0]
@@ -123,11 +138,11 @@ with tempfile.TemporaryDirectory() as tmp:
     ok(len(hist['changes']) == 2 and any(m['source'] == 'STAFF' for m in hist['movements']), 'history has price, description and staff movement')
 
     imgs = call(staff, 'GET', '/staff/index/images')[1]['images']
-    vecs = [{'image_id': im['image_id'], 'vector': [1.0 if k == i % 64 else 0.0 for k in range(64)]} for i, im in enumerate(imgs)]
-    ok(call(staff, 'POST', '/staff/index', {'vectors': vecs, 'model_version': 'color-hist-4x4x4-v1'})[0] == 200, 'image index rebuilt')
-    target = imgs[3]
-    _, r = call(shopper, 'POST', '/search/image', {'vector': vecs[3]['vector'], 'model_version': 'color-hist-4x4x4-v1'})
-    ok(r['status'] == 'OK' and r['items'][0]['id'] == target['product_id'], 'image search returns the closest product')
+    code, built = call(staff, 'POST', '/staff/index', {})
+    ok(code == 200 and built['indexed'] > 0, 'image index rebuilt on the server')
+    target = next(im for im in imgs if im['image_url'].endswith('.jpg'))
+    _, r = call(shopper, 'POST', '/search/image', {'image': photo(target['image_url'])})
+    ok(r['status'] == 'OK' and r['cards'][0]['id'] == target['product_id'], 'image search returns the closest product')
 
     # stock race: 4 buyers, 1 pair left
     left_sku = shoe['skus'][1]['id']

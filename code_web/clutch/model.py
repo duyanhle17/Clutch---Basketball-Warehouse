@@ -92,6 +92,10 @@ class Product(ABC):
     def is_on_sale(self):
         return self.sale_status == 'ON_SALE'
 
+    def code(self):
+        """Product code shown to customers and Staff: the product_id in a fixed format."""
+        return 'CL-%s%04d' % ('S' if self.KIND == 'SHOE' else 'A', self.product_id)
+
     def update_description(self, new_description):
         text = (new_description or '').strip()
         if not text or len(text) > 5000:
@@ -105,21 +109,33 @@ class Product(ABC):
 
     def to_dict(self, with_skus=True):
         prices = [s.current_price for s in self.skus]
-        d = {'id': self.product_id, 'kind': self.KIND, 'name': self.name, 'brand': self.brand,
+        d = {'id': self.product_id, 'code': self.code(), 'kind': self.KIND, 'name': self.name, 'brand': self.brand,
              'description': self.description, 'status': self.sale_status, 'updated_at': self.updated_at,
              'images': [i['image_url'] for i in self.images],
              'colors': sorted({s.color for s in self.skus}, key=[s.color for s in self.skus].index),
              'price_from': min(prices) if prices else None, 'price_to': max(prices) if prices else None,
              'in_stock': any(s.available_quantity > 0 for s in self.skus),
              'specification': [{'label': k, 'value': v} for k, v in self.get_specification() if v]}
+        d['colourways'] = self.colourways()
         if with_skus:
             d['skus'] = [s.to_dict() for s in self.skus]
         return d
 
+    def colourways(self):
+        """One entry per colour (product-colourway): its photo (image i shows colour i), price and stock."""
+        out = []
+        for i, c in enumerate(dict.fromkeys(s.color for s in self.skus)):
+            skus = [s for s in self.skus if s.color == c]
+            img = self.images[i]['image_url'] if i < len(self.images) else (self.images[0]['image_url'] if self.images else '')
+            out.append({'color': c, 'image': img, 'price_from': min(s.current_price for s in skus),
+                        'price_to': max(s.current_price for s in skus),
+                        'in_stock': any(s.available_quantity > 0 for s in skus)})
+        return out
+
 
 CUTS = {'LOW': 'Low cut', 'MID': 'Mid cut', 'HIGH': 'High cut'}
 COURTS = {'INDOOR': 'Indoor', 'OUTDOOR': 'Outdoor', 'BOTH': 'Indoor and outdoor'}
-ACCESSORY_TYPES = {'SOCKS': 'Socks', 'INSOLE': 'Insole', 'LACES': 'Laces', 'SLEEVE': 'Compression sleeve', 'BAG': 'Shoe bag'}
+ACCESSORY_TYPES = {'SOCKS': 'Socks', 'INSOLE': 'Insole', 'LACES': 'Laces', 'SLEEVE': 'Compression sleeve', 'BAG': 'Bag'}
 
 
 class Shoe(Product):

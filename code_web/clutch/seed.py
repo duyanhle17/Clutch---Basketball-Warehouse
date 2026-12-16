@@ -1,4 +1,9 @@
-"""Sample data: 10 shoes and 5 accessories, both kinds sharing product, sku and product_image."""
+"""Sample data. When data/giaybongro.json and its photos exist (tools/crawl_giaybongro.py), the
+catalogue is the crawled one only (the built-in CLUTCH items have no real photos). Otherwise, or with CLUTCH_SEED=sample (used by the
+tests, which need fixed stock), the small built-in sample is used."""
+import os
+
+from . import catalog_import
 from .model import User
 from .repository import ProductRepository, UserRepository
 from .service import now
@@ -41,14 +46,15 @@ def seed(db):
         if c.execute('SELECT COUNT(*) FROM product').fetchone()[0]:
             return False
         t = now()
-        for i, (name, brand, desc, cut, cush, court, sig, price, colors, images) in enumerate(SHOES):
+        crawled = os.environ.get('CLUTCH_SEED') != 'sample' and catalog_import.RAW.exists() and catalog_import.insert_all(c, products, t)[0] > 0
+        for i, (name, brand, desc, cut, cush, court, sig, price, colors, images) in enumerate([] if crawled else SHOES):
             pid = products.insert_shoe(c, name, brand, desc, cut, cush, court, sig, t)
             for n, img in enumerate(images):
                 products.insert_image(c, pid, '/img/' + img, n)
             for k, color in enumerate(colors):
                 for size in SHOE_SIZES:
                     products.insert_sku(c, pid, _code(name, f'{k}{color}', size), color, size, price, 5)
-        for name, brand, desc, atype, material, compat, price, colors, art in ACCESSORIES:
+        for name, brand, desc, atype, material, compat, price, colors, art in ([] if crawled else ACCESSORIES):
             pid = products.insert_accessory(c, name, brand, desc, atype, material, compat, t)
             for n, color in enumerate(colors):
                 products.insert_image(c, pid, f'/img/acc_{art}_{COLOR_FILE.get(color, "black")}.svg', n)

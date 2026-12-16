@@ -261,6 +261,12 @@ class EmbeddingRepository:
             """SELECT e.image_id, i.product_id, e.vector_json FROM image_embedding e
                JOIN product_image i ON i.image_id = e.image_id WHERE e.model_version = ?""", (model_version,))]
 
+    def find_index(self, c, model_version):
+        """(image_id, product_id, display_order, vector) for one encoder version."""
+        return [(r['image_id'], r['product_id'], r['display_order'], json.loads(r['vector_json'])) for r in c.execute(
+            """SELECT e.image_id, i.product_id, i.display_order, e.vector_json FROM image_embedding e
+               JOIN product_image i ON i.image_id = e.image_id WHERE e.model_version = ?""", (model_version,))]
+
     def images(self, c):
         return [dict(r) for r in c.execute('SELECT image_id, product_id, image_url FROM product_image ORDER BY image_id')]
 

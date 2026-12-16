@@ -2,7 +2,8 @@
 
 REST/JSON API (all under /api):
   GET  /products?kind=SHOE|ACCESSORY       GET /products/<id>
-  POST /search {query, mode, filters}      POST /search/image {vector, model_version, filters}
+  POST /search {query, mode, filters, method?}  GET /search/status      POST /search/image {image: base64 JPEG/PNG/WebP, filters}
+  POST /search/voice {audio: base64 16-bit WAV} -> transcript to confirm (UC-05.2)
   GET  /cart   POST /cart/items {sku_id, quantity}   PUT /cart/items {sku_id, quantity}
   POST /orders {request_id, delivery, accepted_total}  GET /orders/track?code=&phone=   GET /orders/mine
   POST /auth/register  POST /auth/login  POST /auth/staff-login  POST /auth/logout  GET /auth/me
@@ -10,7 +11,10 @@ REST/JSON API (all under /api):
          PATCH /staff/skus/<id>/price  PATCH /staff/skus/<id>/quantity
          GET /staff/index/images  POST /staff/index
 """
+import base64
+import binascii
 import json
+import os
 import mimetypes
 import re
 import secrets
@@ -21,19 +25,23 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .model import DomainError
+from .text_search import TextSearchEngine
 from .service import (AuthService, CartService, CatalogInventoryService, CatalogService, IndexService,
                       OrderService, SearchService)
 
 STATIC = Path(__file__).resolve().parent.parent / 'static'
 SESSION_IDLE = 30 * 60
 MAX_BODY = 64_000
+MAX_IMAGE_BODY = 7_200_000      # a 5 MB photo in base64
 
 
 class App:
     """Builds the services once and keeps the login sessions (in memory, prototype only)."""
 
-    def __init__(self, db):
-        self.auth, self.catalog, self.search = AuthService(db), CatalogService(db), SearchService(db)
+    def __init__(self, db, load_ai=True):
+        self.text_engine = TextSearchEngine(load_model=load_ai and os.environ.get('CLUTCH_AI', '1') != '0')
+        self.auth, self.catalog = AuthService(db), CatalogService(db)
+        self.search = SearchService(db, self.text_engine)
         self.cart, self.orders = CartService(db), OrderService(db)
         self.staff, self.index = CatalogInventoryService(db), IndexService(db)
         self.sessions = {}
@@ -81,11 +89,30 @@ def make_handler(app):
         mode = body.get('mode', 'keyword')
         if mode not in ('keyword', 'voice'):
             raise DomainError('INVALID_INPUT', 'Invalid search mode.')
-        return app.search.search_text(str(body.get('query', '')), body.get('filters'), mode)
+        return app.search.search_text(str(body.get('query', '')), body.get('filters'), mode, body.get('method'))
+
+    @route('GET', '/api/search/status')
+    def search_status(h, q, body):
+        return app.text_engine.status()
+
+    @route('POST', '/api/search/voice')
+    def search_voice(h, q, body):
+        try:
+            raw = base64.b64decode(str(body.get('audio') or '').split(',', 1)[-1], validate=True)
+        except (ValueError, binascii.Error):
+            raise DomainError('INVALID_INPUT', 'The recording could not be read.')
+        return app.search.transcribe(raw)
 
     @route('POST', '/api/search/image')
     def search_image(h, q, body):
-        return app.search.search_image(body.get('vector'), body.get('model_version'), body.get('filters'))
+        data = str(body.get('image') or '')
+        if data.startswith('data:'):
+            data = data.split(',', 1)[-1]
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except (ValueError, binascii.Error):
+            raise DomainError('INVALID_INPUT', 'The image could not be read.')
+        return app.search.search_image(raw, body.get('filters'))
 
     # ---------------- cart and order
     @route('GET', '/api/cart')
@@ -179,7 +206,7 @@ def make_handler(app):
     @route('POST', '/api/staff/index')
     def index_rebuild(h, q, body):
         need_staff(h)
-        return app.index.rebuild(body.get('vectors'), body.get('model_version'))
+        return app.index.rebuild()
 
     class Handler(BaseHTTPRequestHandler):
         server_version = 'Clutch/2.0'
@@ -239,7 +266,8 @@ def make_handler(app):
                 body = {}
                 if method in ('POST', 'PUT', 'PATCH'):
                     n = int(self.headers.get('Content-Length') or 0)
-                    if n > MAX_BODY:
+                    limit = MAX_IMAGE_BODY if url.path in ('/api/search/image', '/api/search/voice') else MAX_BODY
+                    if n > limit:
                         raise DomainError('INVALID_INPUT', 'Request body is too large.', 413)
                     body = json.loads(self.rfile.read(n) or b'{}')
                     if not isinstance(body, dict):

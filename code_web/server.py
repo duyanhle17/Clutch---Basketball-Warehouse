@@ -5,6 +5,7 @@ Layers: clutch/controller.py (routes) -> clutch/service.py -> clutch/repository.
 (SQLite with the 16 tables of Chapter 4). Entities live in clutch/model.py.
 """
 import os
+import sys
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -26,6 +27,8 @@ def main():
     db_path = os.environ.get('CLUTCH_DB', str(ROOT / 'clutch.sqlite3'))
     port = int(os.environ.get('PORT', '8000'))
     app = build(db_path)
+    if hasattr(sys.stdout, 'reconfigure'):          # Windows consoles default to cp1252
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     print(f'Clutch đang chạy tại http://127.0.0.1:{port}  (Ctrl+C để dừng)', flush=True)
     try:
         ThreadingHTTPServer(('127.0.0.1', port), make_handler(app)).serve_forever()

@@ -5,10 +5,13 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const view = $('#view');
 const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const vnd = n => new Intl.NumberFormat('en-US').format(n) + ' VND';
-const IMAGE_MODEL = 'color-hist-4x4x4-v1';
 const KIND = {SHOE: 'BASKETBALL SHOES', ACCESSORY: 'ACCESSORIES'};
 const COLOR_HEX = {'White': '#f4f2ee', 'Black': '#151515', 'Red': '#b3261e', 'Navy': '#1f2b44', 'Brown': '#8a5a2b', 'Pastel': '#f2c6d6',
   'Volt': '#c6f03c', 'Olive': '#5f6b3a', 'White / Orange': '#f08a4b', 'Black / White': '#333'};
+const HUES = [['black', '#151515'], ['white', '#f4f2ee'], ['red', '#b3261e'], ['pink', '#f2a7c3'], ['blue', '#2f5fd0'],
+  ['navy', '#1f2b44'], ['green', '#3d8b4f'], ['yellow', '#f2d43c'], ['orange', '#f08a4b'], ['purple', '#7a4bc2'],
+  ['grey', '#8d8d8d'], ['gray', '#8d8d8d'], ['gold', '#c9a43a'], ['brown', '#8a5a2b'], ['cream', '#efe3c8'], ['aqua', '#4fc7c7']];
+const colorHex = c => COLOR_HEX[c] || (HUES.find(([k]) => c.toLowerCase().includes(k)) || [0, null])[1];
 const state = {user: null, cart: {lines: [], total: 0, count: 0}, products: null};
 
 async function api(path, {method = 'GET', body} = {}) {
@@ -17,6 +20,34 @@ async function api(path, {method = 'GET', body} = {}) {
   try { data = await r.json(); } catch (_) { /* empty */ }
   if (!r.ok) { const e = new Error(data.error || 'Something went wrong.'); e.code = data.code; e.field = data.field; e.status = r.status; throw e; }
   return data;
+}
+// photo search: the file goes to the server as a base64 data URL
+const readAsDataURL = f => new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => fail(r.error); r.readAsDataURL(f); });
+// voice search: record the microphone as 16 kHz mono 16-bit WAV (base64), so the server needs no ffmpeg.
+// Returns {stop(), done}; done resolves with the WAV when stopped or after maxSec seconds.
+async function recordWav(maxSec = 10) {
+  const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), parts = [];
+  proc.onaudioprocess = e => parts.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  src.connect(proc); proc.connect(ctx.destination);
+  let finish; const done = new Promise(r => finish = r); let stopped = false;
+  const stop = () => {
+    if (stopped) return; stopped = true; clearTimeout(timer);
+    proc.disconnect(); src.disconnect(); stream.getTracks().forEach(t => t.stop());
+    const rate = ctx.sampleRate; ctx.close();
+    const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0; parts.forEach(p => { all.set(p, o); o += p.length; });
+    const step = rate / 16000, n = Math.floor(all.length / step), pcm = new Int16Array(n);
+    for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, all[Math.floor(i * step)])); pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff; }
+    const buf = new DataView(new ArrayBuffer(44 + pcm.length * 2)), w = (off, s) => [...s].forEach((c, i) => buf.setUint8(off + i, c.charCodeAt(0)));
+    w(0, 'RIFF'); buf.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVEfmt '); buf.setUint32(16, 16, true); buf.setUint16(20, 1, true); buf.setUint16(22, 1, true);
+    buf.setUint32(24, 16000, true); buf.setUint32(28, 32000, true); buf.setUint16(32, 2, true); buf.setUint16(34, 16, true); w(36, 'data'); buf.setUint32(40, pcm.length * 2, true);
+    pcm.forEach((v, i) => buf.setInt16(44 + i * 2, v, true));
+    let bin = ''; const bytes = new Uint8Array(buf.buffer); for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    finish(btoa(bin));
+  };
+  const timer = setTimeout(stop, maxSec * 1000);
+  return {stop, done};
 }
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t.timer); t.timer = setTimeout(() => t.classList.remove('show'), 3800); }
 const imgClass = url => url.endsWith('.svg') ? '' : 'photo';
@@ -69,19 +100,26 @@ function renderDrawer() {
 window.openDrawer = openDrawer;
 
 /* ---------------- product card (SEESON-like) ---------------- */
-function card(p) {
-  const imgs = p.images.length > 1 ? p.images : [];
-  const sw = imgs.length
-    ? imgs.slice(0, 4).map((u, i) => `<span class="swatch ${i ? '' : 'on'}" data-img="${esc(u)}"><img src="${esc(u)}" alt=""></span>`).join('') + (imgs.length > 4 ? `<span class="plus">+${imgs.length - 4}</span>` : '')
-    : p.colors.map(c => `<span class="dot" title="${esc(c)}" style="background:${COLOR_HEX[c] || '#999'}"></span>`).join('');
-  const href = `#/product/${p.id}`;
+// One card per product-colourway (like a shop window): the same model in red and in black shows as
+// two cards; both open the same product, with that colour already chosen.
+function cards(list, opts = {}) {
+  return list.flatMap(p => {
+    let ways = p.colourways || [{color: p.colors[0], image: p.images[0], price_from: p.price_from, price_to: p.price_to, in_stock: p.in_stock}];
+    if (p.matching_colours) ways = p.matching_colours.map(c => ways.find(w => w.color === c)).filter(Boolean);
+    return ways.slice(0, opts.maxPerProduct || 99).map(w => card(p, w, ways.length));
+  }).slice(0, opts.limit || 999).join('');
+}
+function card(p, w, n) {
+  const href = `#/product/${p.id}?c=${encodeURIComponent(w.color)}`, data = `${p.id}" data-color="${esc(w.color)}`;
+  const price = w.price_from === w.price_to ? vnd(w.price_from) : `${vnd(w.price_from)} – ${vnd(w.price_to)}`;
+  const label = /^Colourway/.test(w.color) ? '' : w.color;
   return `<article class="card">
-    <div class="card-media"><a href="${href}" tabindex="-1" aria-hidden="true"><img class="${imgClass(p.images[0] || '')}" src="${esc(p.images[0] || '')}" alt="" loading="lazy"></a>
-      <span class="badge">${KIND[p.kind]}</span>${p.in_stock ? '' : '<span class="badge out">SOLD OUT</span>'}
-      <div class="card-actions"><button type="button" class="card-btn" data-quick="${p.id}" aria-label="Quick view: ${esc(p.name)}">QUICK VIEW</button>${p.in_stock ? `<button type="button" class="card-btn dark" data-add="${p.id}" aria-label="Add to cart: ${esc(p.name)}">ADD TO CART</button>` : `<a class="card-btn dark" href="${href}">VIEW DETAILS</a>`}</div></div>
-    <a class="card-body" href="${href}"><div class="swatches">${sw}</div>
-    <h3>${esc(p.name)}</h3><div class="meta">${esc(p.brand)} · ${p.colors.length} colour${p.colors.length === 1 ? "" : "s"}</div>
-    <div class="price">${p.in_stock ? priceText(p) : 'Sold out'}</div>${p.showScore ? `<div class="score">Similarity ${p.score}</div>` : ''}</a></article>`;
+    <div class="card-media"><a href="${href}" tabindex="-1" aria-hidden="true"><img class="${imgClass(w.image || '')}" src="${esc(w.image || '')}" alt="" loading="lazy"></a>
+      <span class="badge">${KIND[p.kind]}</span>${w.in_stock ? '' : '<span class="badge out">SOLD OUT</span>'}
+      <div class="card-actions"><button type="button" class="card-btn" data-quick="${data}" aria-label="Quick view: ${esc(p.name)} ${esc(w.color)}">QUICK VIEW</button>${w.in_stock ? `<button type="button" class="card-btn dark" data-add="${data}" aria-label="Add to cart: ${esc(p.name)} ${esc(w.color)}">ADD TO CART</button>` : `<a class="card-btn dark" href="${href}">VIEW DETAILS</a>`}</div></div>
+    <a class="card-body" href="${href}"><div class="swatches">${colorHex(w.color) ? `<span class="dot" title="${esc(w.color)}" style="background:${colorHex(w.color)}"></span>` : ''}</div>
+    <h3>${esc(p.name)}${label ? ` <span class="cw">${esc(label)}</span>` : ''}</h3><div class="meta">${esc(p.brand)} · ${esc(p.code)}${n > 1 ? ` · ${n} colours` : ''}</div>
+    <div class="price">${w.in_stock ? price : 'Sold out'}</div>${p.why && (p.why.missed.length || p.why.near_size) ? `<div class="why">${p.why.missed.length ? 'Not ' + p.why.missed.join(', ') : ''}${p.why.near_size ? (p.why.missed.length ? ' · ' : '') + 'size ±0.5 in stock' : ''}</div>` : ''}${p.showScore ? `<div class="score">Similarity ${(p.why && p.why.sim != null ? p.why.sim : p.score)}</div>` : ''}</a></article>`;
 }
 
 /* ---------------- quick view: blurred backdrop, a few photos and key specs ---------------- */
@@ -100,7 +138,7 @@ async function addSkuToCart(skuId, qty = 1) {
   state.cart = await api('/cart/items', {method: 'POST', body: {sku_id: skuId, quantity: qty}});
   $('#cart-count').textContent = state.cart.count;
 }
-async function quickView(id, pick = false) {
+async function quickView(id, pick = false, startColor = null) {
   const box = $('#qv'), panel = $('#qv-panel');
   qvReturnFocus = document.activeElement;
   panel.innerHTML = '<p class="loading">Loading…</p>';
@@ -109,7 +147,8 @@ async function quickView(id, pick = false) {
   let p;
   try { p = await api('/products/' + id); } catch (e) { panel.innerHTML = `<button class="qv-close" aria-label="Close">✕</button><p class="loading">${esc(e.message)}</p>`; return; }
   const images = p.images.slice(0, 5);
-  let img = 0, color = (p.skus.find(k => k.stock > 0) || p.skus[0] || {}).color || p.colors[0], size = null, qty = 1;
+  let color = p.colors.includes(startColor) ? startColor : (p.skus.find(k => k.stock > 0) || p.skus[0] || {}).color || p.colors[0];
+  let img = Math.max(0, Math.min(p.colors.indexOf(color), images.length - 1)), size = null, qty = 1;
   function render(focusSel) {
     const skus = p.skus.filter(k => k.color === color), sku = skus.find(k => k.size === size);
     panel.innerHTML = `<button class="qv-close" aria-label="Close quick view">✕</button>
@@ -144,21 +183,21 @@ async function quickView(id, pick = false) {
   render();
   ((pick && $('[data-qs]:not([disabled])', panel)) || $('.qv-close', panel)).focus();
 }
-async function quickAdd(id, btn) {
+async function quickAdd(id, btn, color) {
   // one sellable SKU (e.g. a free-size bag): add it straight away; otherwise let the customer pick colour and size
   btn.disabled = true;
   try {
-    const p = await api('/products/' + id), sellable = p.skus.filter(k => k.stock > 0);
+    const p = await api('/products/' + id), sellable = p.skus.filter(k => k.stock > 0 && (!color || k.color === color));
     if (sellable.length === 1) { await addSkuToCart(sellable[0].id); openDrawer(true); }
-    else quickView(id, true);
+    else quickView(id, true, color);
   } catch (e) { toast(e.message); }
   btn.disabled = false;
 }
 document.addEventListener('click', e => {
   const q = e.target.closest('[data-quick]');
-  if (q) { e.preventDefault(); quickView(+q.dataset.quick); return; }
+  if (q) { e.preventDefault(); quickView(+q.dataset.quick, false, q.dataset.color); return; }
   const a = e.target.closest('[data-add]');
-  if (a) { e.preventDefault(); quickAdd(+a.dataset.add, a); return; }
+  if (a) { e.preventDefault(); quickAdd(+a.dataset.add, a, a.dataset.color); return; }
   if (e.target.closest('.qv-close') || e.target.id === 'qv') closeQuickView();
 });
 document.addEventListener('keydown', e => {
@@ -183,7 +222,8 @@ async function products() { if (!state.products) state.products = await api('/pr
 async function home() {
   document.body.classList.remove('page');
   const all = await products();
-  const shoes = all.filter(p => p.kind === 'SHOE').slice(0, 8), acc = all.filter(p => p.kind === 'ACCESSORY').slice(0, 4);
+  const allShoes = all.filter(p => p.kind === 'SHOE');
+  const multi = allShoes.filter(p => p.colors.length > 1), shoes = multi.length >= 4 ? multi : allShoes, acc = all.filter(p => p.kind === 'ACCESSORY');
   view.innerHTML = `
   <section class="hero"><div class="hero-image"></div>
     <div class="hero-content"><span class="eyebrow">THE COURT COLLECTION / 2026</span><h1>OWN THE<br><em>court.</em></h1>
@@ -191,10 +231,10 @@ async function home() {
     <div class="hero-bottom"><span>BUILT FOR THE GAME</span><span>01 / 03</span></div></section>
   <div class="ticker" aria-hidden="true"><div>${'<span>BUILT FOR THE GAME</span><span>✳</span><span>MADE FOR YOUR MOMENT</span><span>✳</span>'.repeat(6)}</div></div>
   <section class="section"><div class="section-head"><div><span class="eyebrow">NEW DESIGNS</span><h2 class="big">Basketball <em>shoes</em></h2></div>
-    <a class="more" href="#/shop?kind=SHOE"><span>VIEW ALL</span><i aria-hidden="true">↗</i></a></div><div class="grid">${shoes.map(card).join('')}</div></section>
+    <a class="more" href="#/shop?kind=SHOE"><span>VIEW ALL</span><i aria-hidden="true">↗</i></a></div><div class="grid">${cards(shoes, {limit: 8})}</div></section>
   <section class="section" style="padding-top:0"><div class="section-head"><div><span class="eyebrow">COMPLETE YOUR KIT</span><h2 class="big">Basketball <em>accessories</em></h2></div>
     <p>Socks, insoles, laces, sleeves and shoe bags, in the same cart and order as your shoes.</p><a class="more" href="#/shop?kind=ACCESSORY"><span>VIEW ALL</span><i aria-hidden="true">↗</i></a></div>
-    <div class="grid">${acc.map(card).join('')}</div></section>
+    <div class="grid">${cards(acc, {limit: 4, maxPerProduct: 1})}</div></section>
   <section class="split"><div class="photo"></div><div class="copy"><span class="eyebrow">THE CLUTCH MINDSET</span><h2 class="big">Every game<br>has a <em>moment.</em></h2>
     <p>Can't remember the model? Say what you want or upload a photo. Clutch finds the closest designs, while prices and sizes always come from the current catalogue.</p>
     <a class="more" href="#/shop"><span>SEARCH BY VOICE / IMAGE</span><i aria-hidden="true">↗</i></a></div></section>
@@ -218,53 +258,72 @@ async function shop(params, restore) {
       <label class="tool" tabindex="0">▧ IMAGE<input type="file" id="img" accept="image/jpeg,image/png,image/webp"></label>
       <select id="size" aria-label="Size"><option value="">ALL SIZES</option>${sizes.map(s => `<option>${s}</option>`).join('')}</select>
       <select id="maxp" aria-label="Price"><option value="">ANY PRICE</option><option value="500000">UNDER 500,000</option><option value="2500000">UNDER 2,500,000</option><option value="3000000">UNDER 3,000,000</option></select>
-      <label class="tool"><input type="checkbox" id="stock" style="display:inline"> IN STOCK</label></div>
+      <label class="tool"><input type="checkbox" id="stock" style="display:inline"> IN STOCK</label>
+      <select id="engine" aria-label="Search engine" title="Text search method"><option value="hybrid">AI · HYBRID</option><option value="semantic">AI · EMBEDDING</option><option value="tfidf">TF-IDF</option><option value="keyword">KEYWORD</option></select></div>
     <div id="voicebox"></div><div id="imgbox"></div><p class="status" id="st"></p><div class="grid" id="res"></div></section>`;
   const filters = () => ({kind: kind || null, size: $('#size').value || null, max_price: $('#maxp').value || null, in_stock: $('#stock').checked});
   const statusText = {OK: '', EMPTY: 'No matching products. Try another keyword or filter.', LOW_RELEVANCE: 'Low relevance: the results below are only similar products.', NEEDS_TEXT: 'Could not process this input, please search by text.'};
   function show(r, label) {
     r.items.forEach(i => { i.showScore = r.mode === 'image'; });
-    $('#res').innerHTML = r.items.map(card).join(''); wireSwatches($('#res'));
-    $('#st').innerHTML = `<b>${r.items.length}</b> results · ${label}${r.status !== 'OK' ? ' · ' + esc(r.message || statusText[r.status] || r.status) : ''}`;
+    if (r.mode === 'image' && r.cards) r.cards.forEach(c => { const i = r.items.find(x => x.id === c.id); if (i) c.sim = c.score; });
+    if (r.cards) {                         // label search: cards already ranked per product-colourway
+      const byId = Object.fromEntries(r.items.map(i => [i.id, i]));
+      $('#res').innerHTML = r.cards.map(c => { const p = byId[c.id], w = (p.colourways || []).find(x => x.color === c.color);
+        return w ? card({...p, why: c}, w, p.colourways.length) : ''; }).join('');
+    } else $('#res').innerHTML = cards(r.items);
+    const U = r.understood || {}, money = v => vnd(v);
+    const chips = [U.kind && KIND[U.kind], U.acc_type, U.model && 'MODEL ' + U.model, U.brand, U.cut && U.cut + ' CUT', U.court, U.size && 'SIZE ' + U.size,
+      U.max_price && 'UNDER ' + money(U.max_price), U.min_price && 'FROM ' + money(U.min_price), ...(U.colours || []).map(c => c.toUpperCase())].filter(Boolean);
+    $('#st').innerHTML = `<b>${(r.cards || r.items).length}</b> results · ${label}${r.status !== 'OK' ? ' · ' + esc(r.message || statusText[r.status] || r.status) : ''}`
+      + (chips.length ? `<br><span class="understood">Understood: ${chips.map(c => `<i>${esc(c)}</i>`).join('')}${r.free_text ? ` + “${esc(r.free_text)}”` : ''}</span>` : '')
+      + (r.labels && r.labels.length > 2 ? `<br><small>${r.labels.length} labels: showing products that match at least ${r.need} (model and price always)</small>` : '')
+      + (r.engine ? `<br><small>labels read by ${esc(r.label_reader || 'rules')} · ranking ${esc(r.engine)} · ${r.took_ms} ms</small>` : '');
   }
   let last = {mode: 'keyword', query: ''};
-  const remember = vector => saveEntry({shop: {mode: last.mode, query: last.query, vector,
+  const remember = vector => saveEntry({shop: {mode: last.mode, query: last.query, vector: vector && vector.length < 400000 ? vector : null,
     size: $('#size').value, maxp: $('#maxp').value, stock: $('#stock').checked}});
   async function runText(mode = 'keyword', query = $('#q').value) {
     last = {mode, query}; remember(null);
-    try { show(await api('/search', {method: 'POST', body: {query, mode, filters: filters()}}), mode === 'voice' ? `voice “${esc(query)}”` : query ? `keyword “${esc(query)}”` : 'all'); }
+    try { show(await api('/search', {method: 'POST', body: {query, mode, filters: filters(), method: $('#engine').value}}), mode === 'voice' ? `voice “${esc(query)}”` : query ? `keyword “${esc(query)}”` : 'all'); }
     catch (e) { $('#st').textContent = e.message; }
   }
   let lastVector = null;
   async function runImage() {
     remember(lastVector);
-    try { show(await api('/search/image', {method: 'POST', body: {vector: lastVector, model_version: IMAGE_MODEL, filters: filters()}}), 'image (similar products)'); }
+    try { show(await api('/search/image', {method: 'POST', body: {image: lastVector, filters: filters()}}), 'image (similar products)'); }
     catch (e) { $('#st').textContent = e.message + ' You can search by text instead.'; }
   }
   $('#sf').onsubmit = e => { e.preventDefault(); $('#imgbox').innerHTML = ''; lastVector = null; runText(); };
   let timer; $('#q').oninput = () => { clearTimeout(timer); timer = setTimeout(() => { lastVector = null; runText(); }, 250); };
-  ['#size', '#maxp', '#stock'].forEach(s => $(s).onchange = () => lastVector ? runImage() : runText(last.mode, last.query));
-  // voice: browser speech recognition -> editable transcript -> confirmed text search (UC-05.2)
-  $('#voice').onclick = () => {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  ['#size', '#maxp', '#stock', '#engine'].forEach(s => $(s).onchange = () => lastVector ? runImage() : runText(last.mode, last.query));
+  // voice: record -> server speech model -> editable transcript -> confirmed text search (UC-05.2)
+  $('#voice').onclick = async () => {
     const box = $('#voicebox');
-    const confirmBox = text => { box.innerHTML = `<form class="transcript" id="vf"><span class="eyebrow">YOU SAID</span><input id="vt" value="${esc(text)}" aria-label="Recognised text"><button class="mini">CONFIRM SEARCH</button></form>`;
-      $('#vf').onsubmit = e => { e.preventDefault(); const t = $('#vt').value.trim(); if (!t) return; box.innerHTML = ''; $('#q').value = t; lastVector = null; runText('voice', t); }; $('#vt').focus(); };
-    if (!SR) { toast('This browser does not support speech recognition. Please type a keyword.'); confirmBox(''); return; }
-    const rec = new SR(); rec.lang = navigator.language || 'en-US'; rec.interimResults = false; rec.maxAlternatives = 1;
-    box.innerHTML = '<div class="transcript"><span class="eyebrow">LISTENING…</span><span class="status" style="margin:0">Say a product name or describe it.</span></div>';
-    rec.onresult = e => confirmBox(e.results[0][0].transcript);
-    rec.onerror = () => { toast('Speech not recognised. Please type or edit the text.'); confirmBox(''); };
-    rec.start(); setTimeout(() => { try { rec.stop(); } catch (_) {} }, 10000);
+    const confirmBox = (text, note = '') => { box.innerHTML = `<form class="transcript" id="vf"><span class="eyebrow">YOU SAID</span><input id="vt" value="${esc(text)}" aria-label="Recognised text"><button class="mini">CONFIRM SEARCH</button>${note ? `<small class="status" style="margin:0">${esc(note)}</small>` : ''}</form>`;
+      $('#vf').onsubmit = e => { e.preventDefault(); const t = $('#vt').value.trim(); if (!t) return; box.innerHTML = ''; $('#imgbox').innerHTML = ''; $('#q').value = t; lastVector = null; runText('voice', t); }; $('#vt').focus(); };
+    let rec;
+    try { rec = await recordWav(10); }
+    catch (_) { toast('Microphone not available. Please type your search.'); confirmBox(''); return; }
+    box.innerHTML = '<div class="transcript"><span class="eyebrow">LISTENING…</span><span class="status" id="vtime" style="margin:0">Say a model, colour, size or price. 0 s</span><button class="mini" id="vstop" type="button">STOP</button></div>';
+    const started = Date.now(), tick = setInterval(() => { const el = $('#vtime'); if (el) el.textContent = `Say a model, colour, size or price. ${Math.round((Date.now() - started) / 1000)} s`; }, 500);
+    $('#vstop').onclick = () => rec.stop();
+    const wav = await rec.done; clearInterval(tick);
+    box.innerHTML = '<div class="transcript"><span class="eyebrow">RECOGNISING…</span></div>';
+    try {
+      const r = await api('/search/voice', {method: 'POST', body: {audio: wav}});
+      if (r.status === 'OK') confirmBox(r.transcript, `${r.model} · ${r.took_ms} ms — check the text, then confirm`);
+      else confirmBox('', r.message || 'Please type your search.');
+    } catch (e) { confirmBox('', e.message + ' Please type your search.'); }
   };
-  // image: validate, encode with the baseline colour-histogram encoder, then search the index (UC-05.3)
+  // image: quick checks here, then the server validates, encodes with the index's model and searches (UC-05.3)
   $('#img').onchange = async e => {
     const f = e.target.files[0]; e.target.value = '';
     if (!f) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(f.type) || f.size > 5 * 1024 * 1024) { $('#st').textContent = 'Invalid file: JPEG, PNG or WebP up to 5 MB only.'; return; }
     const url = URL.createObjectURL(f);
-    try { lastVector = await encodeImage(url); } catch (_) { $('#st').textContent = 'Could not read this image. Choose another image or search by text.'; return; }
-    $('#imgbox').innerHTML = `<div class="query-image"><img src="${url}" alt="Query image"><span>Your photo is processed in the browser only; the server receives just a colour vector (${IMAGE_MODEL}).</span></div>`;
+    try { lastVector = await readAsDataURL(f); } catch (_) { $('#st').textContent = 'Could not read this image. Choose another image or search by text.'; return; }
+    $('#imgbox').innerHTML = `<div class="query-image"><img src="${url}" alt="Query image"><span>Your photo is sent to the shop's server only to find similar products; it is not stored.</span></div>`;
+    $('#st').textContent = 'Searching similar products…';
     $('#q').value = ''; runImage();
   };
   if (restore) {                                   // coming back: same keyword, filters and results as before
@@ -280,30 +339,13 @@ async function shop(params, restore) {
   } else await runText();
 }
 
-/* colour histogram 4x4x4 (64 bins), L2-normalised; same encoder for catalogue images and queries */
-function encodeImage(src) {
-  return new Promise((resolve, reject) => {
-    const img = new Image(); img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
-      g.drawImage(img, 0, 0, 64, 64);
-      const d = g.getImageData(0, 0, 64, 64).data, h = new Array(64).fill(0);
-      for (let i = 0; i < d.length; i += 4) {
-        const r = d[i], gg = d[i + 1], b = d[i + 2];
-        if (r > 225 && gg > 222 && b > 215 && Math.abs(r - b) < 18) continue;   // ignore near-white studio background
-        h[(r >> 6) * 16 + (gg >> 6) * 4 + (b >> 6)] += 1;
-      }
-      const n = Math.sqrt(h.reduce((s, x) => s + x * x, 0)) || 1; resolve(h.map(x => +(x / n).toFixed(5)));
-    };
-    img.onerror = reject; img.src = src;
-  });
-}
 
 /* --- product detail (UC-04) and add to cart (UC-06) --- */
-async function productPage(id) {
+async function productPage(id, startColor = null) {
   let p;
   try { p = await api('/products/' + id); } catch (e) { view.innerHTML = `<p class="loading">${esc(e.message)}</p>`; return; }
-  let color = p.colors[0], size = null, qty = 1, img = 0;
+  let color = p.colors.includes(startColor) ? startColor : p.colors[0], size = null, qty = 1;
+  let img = Math.max(0, Math.min(p.colors.indexOf(color), p.images.length - 1));
   function render() {
     const skus = p.skus.filter(s => s.color === color), sku = skus.find(s => s.size === size);
     view.innerHTML = `<section class="pdp"><div class="gallery"><div class="main"><img class="${imgClass(p.images[img])}" src="${esc(p.images[img])}" alt="${esc(p.name)}"></div>${photoNote(p, color)}
@@ -315,7 +357,7 @@ async function productPage(id) {
         <div class="stock">${sku ? `${sku.stock} in stock · SKU ${esc(sku.code)}` : 'Choose a size to see the available quantity.'}</div>
         <div class="label"><span>QUANTITY</span></div><div class="qty"><button id="qm" aria-label="Decrease">−</button><input id="qv" value="${qty}" inputmode="numeric" aria-label="Quantity"><button id="qp" aria-label="Increase">+</button></div>
         <div style="margin-top:22px"><button class="btn dark full" id="add" ${sku && sku.stock ? '' : 'disabled'}>ADD TO CART <span>↗</span></button></div>
-        <table class="spec">${p.specification.map(s => `<tr><td>${esc(s.label)}</td><td>${esc(s.value)}</td></tr>`).join('')}<tr><td>Brand</td><td>${esc(p.brand)}</td></tr></table></div></section>`;
+        <table class="spec">${p.specification.map(s => `<tr><td>${esc(s.label)}</td><td>${esc(s.value)}</td></tr>`).join('')}<tr><td>Brand</td><td>${esc(p.brand)}</td></tr><tr><td>Product code</td><td>${esc(p.code)}</td></tr></table></div></section>`;
     $$('[data-i]').forEach(b => b.onclick = () => { img = +b.dataset.i; render(); });
     $$('[data-c]').forEach(b => b.onclick = () => { color = b.dataset.c; size = null; const i = p.colors.indexOf(color); if (p.images[i]) img = i; render(); });
     $$('[data-s]').forEach(b => b.onclick = () => { size = b.dataset.s; render(); });
@@ -477,8 +519,8 @@ async function staff() {
   const [list, hist] = await Promise.all([api('/staff/products'), api('/staff/history')]);
   const idx = await api('/staff/index/images');
   view.innerHTML = `<section class="wide staff-page"><span class="eyebrow">CLUTCH BACK OFFICE · ${esc(state.user.name)}</span><h1 class="big">Manage <em>products</em></h1>
-    <div style="display:flex;gap:10px;margin:18px 0 30px;flex-wrap:wrap"><button class="mini" id="reindex">REBUILD IMAGE INDEX (${idx.indexed}/${idx.images.length})</button><button class="mini" id="lo">LOG OUT</button></div>
-    <div class="staff-grid"><div>${list.map(p => `<details class="note" ${p.id === +sessionStorage.getItem('open') ? 'open' : ''} data-p="${p.id}"><summary><b>${esc(p.name)}</b> · ${KIND[p.kind]} · ${esc(p.status)}</summary>
+    <div style="display:flex;gap:10px;margin:18px 0 30px;flex-wrap:wrap"><button class="mini" id="reindex">REBUILD IMAGE INDEX · ${esc(idx.model_version)} (${idx.indexed}/${idx.images.length})</button><button class="mini" id="lo">LOG OUT</button></div>
+    <div class="staff-grid"><div>${list.map(p => `<details class="note" ${p.id === +sessionStorage.getItem('open') ? 'open' : ''} data-p="${p.id}"><summary><b>${esc(p.code)}</b> · <b>${esc(p.name)}</b> · ${KIND[p.kind]} · ${esc(p.status)}</summary>
       <form class="desc" data-id="${p.id}" data-upd="${esc(p.updated_at || '')}"><label class="field"><span>DESCRIPTION (UC-13)</span><textarea name="d" rows="3">${esc(p.description)}</textarea></label><button class="mini">SAVE DESCRIPTION</button></form>
       <table class="table" style="margin-top:16px"><tr><th>SKU</th><th>COLOUR / SIZE</th><th>PRICE (UC-15)</th><th>QUANTITY (UC-14)</th></tr>
       ${p.skus.map(s => `<tr><td>${esc(s.code)}</td><td>${esc(s.color)} / ${esc(s.size)}</td>
@@ -494,10 +536,8 @@ async function staff() {
   $('#reindex').onclick = async () => {
     $('#reindex').disabled = true; $('#reindex').textContent = 'BUILDING…';
     try {
-      const vectors = [];
-      for (const im of idx.images) vectors.push({image_id: im.image_id, vector: await encodeImage(im.image_url)});
-      const r = await api('/staff/index', {method: 'POST', body: {vectors, model_version: IMAGE_MODEL}});
-      toast(`Built index ${r.index_version}: ${r.indexed} images.`); staff();
+      const r = await api('/staff/index', {method: 'POST', body: {}});
+      toast(`Built index ${r.index_version} with ${r.model_version}: ${r.indexed} photos in ${r.seconds} s.`); staff();
     } catch (e) { toast(e.message); $('#reindex').disabled = false; }
   };
 }
@@ -524,7 +564,7 @@ async function renderRoute(saved) {
   try {
     if (path === '/') await home();
     else if (path === '/shop') await shop(params, saved.shop);
-    else if (path.startsWith('/product/')) await productPage(+path.split('/')[2]);
+    else if (path.startsWith('/product/')) await productPage(+path.split('/')[2], params.get('c'));
     else if (path === '/checkout') await checkout();
     else if (path === '/track') await track(params, saved.track);
     else if (path === '/account') await account();
