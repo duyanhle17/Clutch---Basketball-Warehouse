@@ -168,6 +168,28 @@ Product (abstract)            User (abstract)
   4. **Tools → Hibernate → Synchronize to Entity Relationship Diagram** (Hình 4.3).
   5. Lần đồng bộ đầu thiếu 16 khóa ngoại association → viết bổ sung vào `clutch_create.ddl` → **Tools → DB → Reverse DDL** dựng lại ERD đầy đủ (Hình 4.4).
 
+#### 8b. Data Model và ERD khác nhau thế nào?
+
+- **Data model** = *nội dung* thiết kế database: bảng, cột, kiểu, PK/FK, ràng buộc.
+- **ERD** = *một cách vẽ* data model thành sơ đồ. Cách khác: bảng mô tả cột (Bảng 4.2), script DDL.
+
+| Xây nhà | Database |
+|---|---|
+| Thiết kế ngôi nhà | Data model (cả Chương 4) |
+| Bản vẽ | ERD (Hình 4.4) |
+| Lệnh thi công | DDL (`clutch_create.sql`) |
+| Ngôi nhà | Database thật |
+
+Ba mức của data model:
+
+| Mức | Có gì | Trong bài |
+|---|---|---|
+| Khái niệm | Thực thể, quan hệ, chưa có kiểu | gần Hình 2.8 |
+| Logic | Bảng, cột, PK/FK, chuẩn hóa | Bảng 4.2, mục 4.3 |
+| Vật lý | Kiểu theo DBMS (`bigint`, `varchar`) | **Hình 4.4 (MySQL 8)** + DDL |
+
+Câu nói ngắn: *“Data model là thiết kế cấu trúc dữ liệu; ERD là sơ đồ thể hiện nó. Hình 4.4 là ERD mức vật lý cho MySQL 8, từ đó sinh DDL.”* (Tên mục 4.2 *“Data Model (ERD)”* nói đúng ý này.)
+
 ### 9. Xuất code từ ERD thế nào?
 
 ```text
@@ -258,7 +280,7 @@ Là bước 4 trên bảng: sau khi đã xếp lớp thiết kế vào các tầ
    - **ORM class diagram khác lớp phân tích thế nào?** Cùng 16 lớp, chỉ thêm «ORM Persistable», khóa, kiểu dữ liệu và Table per subclass để sinh ERD (Hình 4.1).
 6. **ORM là gì?** Ánh xạ lớp ↔ bảng, thuộc tính ↔ cột, quan hệ ↔ khóa ngoại.
 7. **Table per subclass là gì?** Bảng cha + một bảng mỗi lớp con; khóa bảng con vừa PK vừa FK tới bảng cha.
-8. **Data Model và ERD khác gì?** Data Model là nội dung (cấu trúc dữ liệu); ERD là hình vẽ của nó.
+8. **Data Model và ERD khác gì?** Data model là thiết kế (bảng, cột, khóa); ERD là sơ đồ vẽ nó. Hình 4.4 là ERD mức vật lý (MySQL 8).
 9. **DDL là gì?** Lệnh SQL tạo cấu trúc DB (CREATE TABLE, FOREIGN KEY), file `clutch_create.sql`.
 10. **3 tầng là gì?** Presentation (giao diện) – Application/Intelligence (controller, service, AI) – Data (repository, DB).
 11. **UI có gọi thẳng DB không?** Không. UI → Controller → Service → Repository → DB.
