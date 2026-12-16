@@ -84,7 +84,7 @@ Qwen4 được chọn thay GLM vì nhanh hơn: trên tập test_novel, Qwen4 có
 
 ## 5.8. Kiểm chứng
 
-Tệp `tests/check_http.py` chạy máy chủ trên một cơ sở dữ liệu tạm (không đụng `clutch.sqlite3`) và gọi các API qua HTTP. Kiểm thử dùng bộ mẫu nhỏ (`CLUTCH_SEED=sample`), bộ phân tích theo luật và bộ mã hóa ảnh histogram, để chạy nhanh và cho kết quả cố định. Lần chạy ngày 16/12/2026 trên máy phát triển đạt 46/46 kiểm tra, gồm:
+Tệp `tests/check_http.py` chạy máy chủ trên một cơ sở dữ liệu tạm (không đụng `clutch.sqlite3`) và gọi các API qua HTTP. Kiểm thử dùng bộ mẫu nhỏ (`CLUTCH_SEED=sample`), bộ phân tích theo luật và bộ mã hóa ảnh histogram, để chạy nhanh và cho kết quả cố định. Lần chạy ngày 16/12/2026 trên máy phát triển đạt 48/48 kiểm tra, gồm:
 
 - 16 bảng của Chương 4 tồn tại; mỗi sản phẩm có đúng một dòng ở bảng con; danh mục có 10 giày và 5 phụ kiện; `get_specification()` khác nhau theo lớp con.
 - Tìm chữ không phân biệt dấu; lọc loại là bộ lọc cứng; không khớp trả `EMPTY`; bản ghi im lặng và tệp không phải WAV bị từ chối; tìm ảnh khi chưa có chỉ mục trả `NEEDS_TEXT`; tệp không phải ảnh bị từ chối trước khi chạy mô hình; sau khi dựng chỉ mục, tìm ảnh trả đúng sản phẩm gần nhất; dựng lại thì chỉ mục cũ được lưu, và Staff khôi phục được chỉ mục trước (AIR-06). Lọc hãng là bộ lọc cứng, kể cả khi tìm theo nhãn. Mỗi lượt tìm ghi một dòng log kỹ thuật không chứa câu hỏi (FAI-08).
@@ -93,6 +93,7 @@ Tệp `tests/check_http.py` chạy máy chủ trên một cơ sở dữ liệu t
 - Tra cứu bằng `POST` (mã và số điện thoại nằm trong thân yêu cầu, không ở URL); sai số điện thoại không lộ thông tin; quá 5 lần tra sai trong 10 phút bị từ chối (429).
 - Khách không dùng được API Staff và không đăng nhập được cổng Staff; giá không dương bị từ chối; version cũ bị phát hiện; đơn cũ giữ giá đã khóa sau khi đổi giá; số lượng không xuống dưới 0; lịch sử có giá, mô tả và biến động kho.
 - Bốn yêu cầu đặt cạnh tranh khi còn một đôi: một yêu cầu thành công, ba bị từ chối, tồn còn lại bằng 0.
+- Mô hình ảnh chạy quá giới hạn thời gian thì trả ngay `TEMPORARY_ERROR` thay vì treo (NAI-02); quá 10 lượt gọi tư vấn mỗi phút từ cùng một máy bị từ chối (429).
 - Tư vấn (LLM tắt bằng `CLUTCH_LLM=0`) chỉ gợi ý giày nằm trong danh sách ứng viên; so sánh trả đúng các giày đã chọn và từ chối quá 4 sản phẩm.
 
 Đây là kiểm thử giới hạn trên một máy, không thay thế kiểm thử đầy đủ trên môi trường nộp bài. Chất lượng của bộ đọc nhãn, tìm ảnh và giọng nói được đo riêng trên dữ liệu sinh tự động và ghi trong `docs/BAO_CAO_MODEL_TIM_KIEM.md`. Chất lượng lời tư vấn của LLM chưa được đo bằng bộ test, mới chỉ thử bằng tay.

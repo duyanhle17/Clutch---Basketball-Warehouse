@@ -19,6 +19,7 @@ import os
 import mimetypes
 import re
 import secrets
+import threading
 import time
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler
@@ -37,6 +38,9 @@ SESSION_IDLE = 30 * 60
 MAX_BODY = 64_000
 MAX_IMAGE_BODY = 7_200_000      # a 5 MB photo in base64
 TRACK_LIMIT, TRACK_WINDOW = 5, 10 * 60   # UC-09 A4: at most 5 failed lookups per client in 10 minutes
+# Table 3.11 "rate limiting": AI calls per client and minute (the advisor also spends the NIM quota)
+RATE_LIMITS = {'/api/search/image': 20, '/api/search/voice': 20, '/api/advise': 10}
+RATE_WINDOW = 60
 LOGGED = ('/api/search', '/api/search/voice', '/api/search/image', '/api/advise')
 
 
@@ -52,12 +56,29 @@ class App:
         self.advisor = AdvisorService(db, self.search)
         self.sessions = {}
         self.track_fails = {}               # client address -> times of failed order lookups
+        self.rate_calls, self._rate_lock = {}, threading.Lock()   # (client, AI route) -> recent call times
 
     def track_allowed(self, who):
         now = time.time()
         fails = [t for t in self.track_fails.get(who, []) if now - t < TRACK_WINDOW]
         self.track_fails[who] = fails
         return len(fails) < TRACK_LIMIT
+
+    def rate_allowed(self, who, path):
+        """Sliding one-minute window per client and AI route; True when this call may go on."""
+        limit = RATE_LIMITS.get(path)
+        if not limit:
+            return True
+        now, key = time.time(), (who, path)
+        with self._rate_lock:
+            calls = [t for t in self.rate_calls.get(key, []) if now - t < RATE_WINDOW]
+            ok = len(calls) < limit
+            if ok:
+                calls.append(now)
+            self.rate_calls[key] = calls
+            if len(self.rate_calls) > 5000:             # forget idle clients
+                self.rate_calls = {k: v for k, v in self.rate_calls.items() if v and now - v[-1] < RATE_WINDOW}
+        return ok
 
     def new_session(self, user):
         token = secrets.token_urlsafe(32)
@@ -329,6 +350,8 @@ def make_handler(app):
                     body = json.loads(self.rfile.read(n) or b'{}')
                     if not isinstance(body, dict):
                         raise DomainError('INVALID_INPUT', 'Invalid data.')
+                if method == 'POST' and not app.rate_allowed(self.client_address[0], url.path):
+                    raise DomainError('TOO_MANY_REQUESTS', 'Too many searches in a short time. Please wait a minute.', 429)
                 query = {k: v[0] for k, v in parse_qs(url.query).items()}
                 for m, pattern, fn in routes:
                     match = pattern.match(url.path)

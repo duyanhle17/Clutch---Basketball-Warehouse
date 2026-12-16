@@ -1,8 +1,10 @@
 """Service layer (Chapter 5): rules that need several objects, a transaction or an AI step."""
 import re
 import secrets
+import os
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as AITimeout
 from pathlib import Path
 
 from .speech import SpeechError, get_recognizer, read_wav
@@ -82,6 +84,19 @@ class CatalogService:
         if not p or not p.is_on_sale():
             raise DomainError('NOT_FOUND', 'This product is no longer published.', 404)
         return p.to_dict()
+
+
+# Time limits of the AI steps (NAI-02, Table 3.10). The first call also loads the model, so the
+# limits are generous; a call that runs over still finishes in the background (the model stays loaded)
+# but the customer gets NEEDS_TEXT / TEMPORARY_ERROR at once instead of waiting.
+VOICE_TIMEOUT = float(os.environ.get('CLUTCH_VOICE_TIMEOUT', '20'))
+IMAGE_TIMEOUT = float(os.environ.get('CLUTCH_IMAGE_TIMEOUT', '10'))
+_AI_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix='ai')
+
+
+def with_time_limit(fn, seconds):
+    """fn() or AITimeout after `seconds`."""
+    return _AI_POOL.submit(fn).result(timeout=seconds)
 
 
 class SearchService:
@@ -280,7 +295,10 @@ class SearchService:
             rec.set_vocabulary(products)
             rec._vocab_sig = sig
         try:
-            text, ms = rec.transcribe(samples)
+            text, ms = with_time_limit(lambda: rec.transcribe(samples), VOICE_TIMEOUT)
+        except AITimeout:
+            return {'status': 'NEEDS_TEXT', 'transcript': '', 'model': rec.name, 'error': 'TIMEOUT',
+                    'message': 'Speech recognition took too long. Please type your search.'}
         except Exception:
             return {'status': 'TEMPORARY_ERROR', 'transcript': '', 'model': rec.name,
                     'message': 'Speech recognition is not available right now. Please type your search.'}
@@ -306,7 +324,10 @@ class SearchService:
             return {'status': 'NEEDS_TEXT', 'mode': 'image', 'items': [], 'cards': [], 'model_version': enc.version,
                     'message': 'The image index has not been built yet. Staff need to build it; please search by text for now.'}
         try:
-            q = enc.encode([img])[0]
+            q = with_time_limit(lambda: enc.encode([img])[0], IMAGE_TIMEOUT)
+        except AITimeout:
+            return {'status': 'TEMPORARY_ERROR', 'mode': 'image', 'items': [], 'cards': [], 'error': 'TIMEOUT',
+                    'message': 'Image search took too long. Please try again or search by text.'}
         except Exception:
             return {'status': 'TEMPORARY_ERROR', 'mode': 'image', 'items': [], 'cards': [],
                     'message': 'The image model is not available right now. Please search by text.'}

@@ -619,3 +619,5 @@ body.has-tray #toast{bottom:104px}
 @media (prefers-reduced-motion:reduce){.rv{opacity:1;transform:none}}
 #toast{visibility:hidden}#toast.show{visibility:visible}
 #toast{transition:transform .3s,visibility .3s}
+
+.est-note{font-size:12px;opacity:.65;margin:8px 0 0}

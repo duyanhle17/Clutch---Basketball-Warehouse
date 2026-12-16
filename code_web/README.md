@@ -61,7 +61,7 @@ Main API: `GET /api/products`, `POST /api/search`, `POST /api/search/image`, `GE
 python3 tests/check_http.py
 ```
 
-Runs 46 checks on a temporary database (with the sample products):
+Runs 48 checks on a temporary database (with the sample products):
 - the 16 tables, with exactly one subclass row per product, and polymorphic `get_specification`;
 - accent-insensitive search and the kind filter;
 - cart merging with no stock held;
@@ -70,6 +70,7 @@ Runs 46 checks on a temporary database (with the sample products):
 - Staff authorisation, version conflicts, non-negative quantities and history;
 - the image index, its backup and restore;
 - order tracking by POST and the failed-lookup limit; brand filters; the technical log;
+- the time limit of the AI models and the per-client limit on AI calls;
 - the advisor (rule-based, offline) and the compare API;
 - four orders competing for the last pair.
 

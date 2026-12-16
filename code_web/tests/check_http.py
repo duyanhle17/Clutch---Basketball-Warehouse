@@ -187,6 +187,21 @@ with tempfile.TemporaryDirectory() as tmp:
     app.track_fails.clear()                        # the wrong-phone check above already counted one failure
     codes = [call(shopper, 'POST', '/orders/track', {'code': 'CL-NOPE%02d' % i, 'phone': '0900000000'})[0] for i in range(6)]
     ok(codes[:5] == [404] * 5 and codes[5] == 429, 'too many failed lookups are refused for a while')
+    # AI time limit (NAI-02): an encoder slower than the limit gives TEMPORARY_ERROR at once, not a hang
+    import time as _t
+    from clutch import image_search
+    enc = image_search.get_encoder()
+    slow, real = (lambda imgs: (_t.sleep(1.5), real(imgs))[1]), enc.encode
+    enc.encode, service_mod.IMAGE_TIMEOUT = slow, 0.3
+    t0 = _t.perf_counter()
+    _, r = call(client(), 'POST', '/search/image', {'image': photo(target['image_url'])})
+    ok(r['status'] == 'TEMPORARY_ERROR' and r.get('error') == 'TIMEOUT' and _t.perf_counter() - t0 < 1.2,
+       'a slow image model is cut off by the time limit')
+    enc.encode, service_mod.IMAGE_TIMEOUT = real, 10
+    # rate limit of AI routes (Table 3.11): the advisor (NIM quota) allows 10 calls per client and minute
+    app.rate_calls.clear()
+    codes = [call(client(), 'POST', '/advise', {'need': 'giay cho hau ve'})[0] for _ in range(11)]
+    ok(codes[:10] == [200] * 10 and codes[10] == 429, 'too many AI calls from one client are refused for a minute')
     raw.close()
     httpd.shutdown()
 

@@ -49,6 +49,11 @@ async function recordWav(maxSec = 10) {
   const timer = setTimeout(stop, maxSec * 1000);
   return {stop, done};
 }
+// cut, cushioning and court type are not published by the store: they are estimated from the model line (3.9)
+const ESTIMATED = new Set(['Cut', 'Cushioning', 'Court type']);
+const specLabel = l => esc(l) + (ESTIMATED.has(l) ? ' *' : '');
+const estNote = p => p.kind === 'SHOE' && p.specification.some(r => ESTIMATED.has(r.label))
+  ? '<p class="est-note">* Estimated from the model line, not read from the store page.</p>' : '';
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t.timer); t.timer = setTimeout(() => t.classList.remove('show'), 3800); }
 const imgClass = url => url.endsWith('.svg') ? '' : 'photo';
 const priceText = p => p.price_from === p.price_to ? vnd(p.price_from) : `${vnd(p.price_from)} – ${vnd(p.price_to)}`;
@@ -158,7 +163,7 @@ async function quickView(id, pick = false, startColor = null) {
         <h2 id="qv-title">${esc(p.name)}</h2>
         <div class="qv-price">${sku ? vnd(sku.price) : p.in_stock ? priceText(p) : 'Sold out'}</div>
         <p class="qv-desc">${esc(p.description)}</p>
-        <table class="qv-spec">${p.specification.slice(0, 4).map(r => `<tr><td>${esc(r.label)}</td><td>${esc(r.value)}</td></tr>`).join('')}</table>
+        <table class="qv-spec">${p.specification.slice(0, 4).map(r => `<tr><td>${specLabel(r.label)}</td><td>${esc(r.value)}</td></tr>`).join('')}</table>${estNote(p)}
         <div class="label"><span>COLOUR · ${esc(color)}</span></div>
         <div class="chips">${p.colors.map(c => `<button class="chip ${c === color ? 'on' : ''}" data-qc="${esc(c)}">${esc(c)}</button>`).join('')}</div>
         <div class="label ${pick && !size ? 'qv-need' : ''}"><span>SIZE</span>${p.kind === 'SHOE' ? '<span>EU</span>' : ''}</div>
@@ -362,7 +367,7 @@ async function productPage(id, startColor = null) {
         <div class="stock">${sku ? `${sku.stock} in stock · SKU ${esc(sku.code)}` : 'Choose a size to see the available quantity.'}</div>
         <div class="label"><span>QUANTITY</span></div><div class="qty"><button id="qm" aria-label="Decrease">−</button><input id="qv" value="${qty}" inputmode="numeric" aria-label="Quantity"><button id="qp" aria-label="Increase">+</button></div>
         <div style="margin-top:22px"><button class="btn dark full" id="add" ${sku && sku.stock ? '' : 'disabled'}>ADD TO CART <span>↗</span></button></div>${p.kind === 'SHOE' ? `<div class="pdp-cmp">${cmpBtn(p.id, 'wide')}<a href="#/compare">Not sure? Ask the advisor →</a></div>` : ''}
-        <table class="spec">${p.specification.map(s => `<tr><td>${esc(s.label)}</td><td>${esc(s.value)}</td></tr>`).join('')}<tr><td>Brand</td><td>${esc(p.brand)}</td></tr><tr><td>Product code</td><td>${esc(p.code)}</td></tr></table></div></section>`;
+        <table class="spec">${p.specification.map(s => `<tr><td>${specLabel(s.label)}</td><td>${esc(s.value)}</td></tr>`).join('')}<tr><td>Brand</td><td>${esc(p.brand)}</td></tr><tr><td>Product code</td><td>${esc(p.code)}</td></tr></table>${estNote(p)}</div></section>`;
     $$('[data-i]').forEach(b => b.onclick = () => { img = +b.dataset.i; render(); });
     $$('[data-c]').forEach(b => b.onclick = () => { color = b.dataset.c; size = null; const i = p.colors.indexOf(color); if (p.images[i]) img = i; render(); });
     $$('[data-s]').forEach(b => b.onclick = () => { size = b.dataset.s; render(); });
@@ -624,7 +629,7 @@ function pickHtml(p, n, c, anim) {
   const img = cw.image || c.images[0] || '';
   return `<li class="pick${rv(anim)}"><a class="pick-img" href="#/product/${c.id}${cw.color ? '?c=' + encodeURIComponent(cw.color) : ''}"><img class="${imgClass(img)}" src="${esc(img)}" alt=""><span class="pick-n">${n + 1}</span></a>
     <div class="pick-body"><div class="pick-top"><h3><a href="#/product/${c.id}">${esc(c.name)}</a></h3><span class="pick-price">${pricePair(c)}</span></div>
-    <div class="pick-meta">${esc(c.brand)} · ${CUT_L[c.cut]} cut · ${esc(c.cushioning)} · ${COURT_L[c.court_type]}${c.strict ? '' : ` · <span class="miss">misses ${c.missed.map(m => NEED_L[m] || m).join(', ') || 'a condition'}</span>`}</div>
+    <div class="pick-meta">${esc(c.brand)} · <span title="Estimated from the model line, not read from the store page">${CUT_L[c.cut]} cut · ${esc(c.cushioning)} · ${COURT_L[c.court_type]} (est.)</span>${c.strict ? '' : ` · <span class="miss">misses ${c.missed.map(m => NEED_L[m] || m).join(', ') || 'a condition'}</span>`}</div>
     ${typed('p', 'reason', p.reason, anim)}<div class="pick-actions"><a class="pick-link" href="#/product/${c.id}">DETAILS →</a>${cmpBtn(c.id)}</div></div></li>`;
 }
 function turnHtml(t, anim = false) {
