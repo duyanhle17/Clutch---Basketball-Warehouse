@@ -1,7 +1,7 @@
 # Ôn thi: từ biểu đồ lớp đến code (Clutch)
 
-Bám theo báo cáo **v2** (`minorThesis_04_04_AnhLD_026_v2.pdf`) và code trong `code_web/`.
-Số trang dưới đây là của bản v2 (file `Prepare.md` cũ dùng số trang bản v1, ví dụ ERD ở bản v2 là trang 64 chứ không phải 57).
+Bám theo báo cáo **bản final** (`minorThesis_04_04_AnhLD_026_final.pdf`) và code trong `code_web/`.
+Số trang dưới đây là của bản final (file `Prepare.md` cũ dùng số trang bản đầu, ví dụ ERD ở bản final là trang 64 chứ không phải 57).
 
 ## 0. Bản đồ nhanh: hỏi cái gì thì mở chỗ nào
 
