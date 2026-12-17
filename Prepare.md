@@ -1,6 +1,6 @@
 # Chuẩn bị bảo vệ tiểu luận Clutch
 
-Tài liệu này bám theo `minorThesis_04_04_AnhLD_026.pdf`, bản tiếng Anh 83 trang. Mỗi câu gồm một câu trả lời mẫu ngắn bằng tiếng Anh và phần giải thích bằng tiếng Việt.
+Tài liệu này viết cho bản đầu của báo cáo (đã xóa khỏi thư mục, vẫn còn trong lịch sử git). Số trang ở đây là của bản đầu; bản nộp là `minorThesis_04_04_AnhLD_026_final.pdf`, số trang theo bản final xem `ON_THI_THIET_KE_VA_CODE.md`. Mỗi câu gồm một câu trả lời mẫu ngắn bằng tiếng Anh và phần giải thích bằng tiếng Việt.
 
 ## Vị trí cần mở nhanh trong bài
 
